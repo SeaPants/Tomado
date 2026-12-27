@@ -42,9 +42,9 @@ final class TomadoAppDelegate: NSObject, NSApplicationDelegate, ObservableObject
         applyPresetDurationsOnFirstLaunch()
         dayPlanner.attach(timer: pomodoroTimer)
 
-        // 初回タスク選択
-        if let nextTask = taskListViewModel.taskList.nextTask {
-            pomodoroTimer.setCurrentTask(nextTask)
+        // 初回タスク選択（前回選んでいたタスク、無ければ先頭）
+        if let currentTask = taskListViewModel.currentTask {
+            pomodoroTimer.setCurrentTask(currentTask)
         }
         // 起動時は必ず標準モード開始（前回ミニマルだったら復元はせず、安全側に倒す）
         isMinimalMode = false
@@ -192,15 +192,27 @@ final class TomadoAppDelegate: NSObject, NSApplicationDelegate, ObservableObject
     /// ウィンドウの幅に、いま計画パネルのぶんが含まれているか。
     /// 伸び縮みを「今の幅 ± パネル幅」で決めると、同じ指示が重なったときに幅がずれていくので、これで二重適用を防ぐ
     private var windowIncludesPlanner = false
+    /// 開いたときに実際に広げた幅。画面幅やフルスクリーンで広げきれなかったときに、閉じて縮めすぎないため
+    private var plannerAddedWidth = DayPlannerPanel.width + 1
 
     /// 計画パネルの開閉に合わせてウィンドウを右へ広げる／縮める（一覧側の幅は変えない）
     func applyPlannerWidth(visible: Bool) {
         guard let win = mainWindow, visible != windowIncludesPlanner else { return }
         windowIncludesPlanner = visible
-        let delta = (DayPlannerPanel.width + 1) * (visible ? 1 : -1)
+        // フルスクリーンでは幅を変えず、画面の中でパネルに場所を譲る
+        guard !win.styleMask.contains(.fullScreen) else {
+            plannerAddedWidth = 0
+            return
+        }
         let minSize = Self.mainContentMinSize(plannerVisible: visible)
         var frame = win.frame
-        frame.size.width = max(frame.width + delta, minSize.width)
+        if visible {
+            let limit = max(frame.width, win.screen?.visibleFrame.width ?? .infinity)
+            frame.size.width = max(min(frame.width + DayPlannerPanel.width + 1, limit), minSize.width)
+            plannerAddedWidth = frame.width - win.frame.width
+        } else {
+            frame.size.width = max(frame.width - plannerAddedWidth, minSize.width)
+        }
         // 画面の右端からはみ出すなら左へずらす
         if let screen = win.screen?.visibleFrame, frame.maxX > screen.maxX {
             frame.origin.x = max(screen.minX, screen.maxX - frame.width)

@@ -1657,7 +1657,6 @@ struct FocusedMainView: View {
         isInputFocused = true
     }
 
-    /// 削除を要求する。サブタスクを巻き添えにする場合だけ確認を挟む
     /// 未完了に戻す。完了済みのサブタスクがあれば、それも戻すか尋ねる
     private func requestUncomplete(_ task: TodoTask) {
         let count = taskListVM.completedSubtaskCount(for: task.id)
@@ -1678,6 +1677,7 @@ struct FocusedMainView: View {
         }
     }
 
+    /// 削除を要求する。サブタスクを巻き添えにする場合だけ確認を挟む
     private func requestDelete(taskId: String) {
         let subtaskCount = taskListVM.subtaskCount(for: taskId)
         if subtaskCount > 0 {
@@ -1733,7 +1733,7 @@ struct FocusedMainView: View {
 
                 // 次タスクへ自動遷移（集中状態の維持）
                 if taskListVM.currentTaskId == nil {
-                    taskListVM.advanceToNextTask()
+                    taskListVM.advanceToNextTask(after: taskId)
                 }
             }
         }
@@ -3058,7 +3058,7 @@ struct MinimalTimerView: View {
                     let backToParent = taskListVM.focusParentIfSubtasksDone(for: task.id) != nil
                     celebrate(milestone: hadSubtasks || backToParent)
                     if taskListVM.currentTaskId == nil {
-                        taskListVM.advanceToNextTask()
+                        taskListVM.advanceToNextTask(after: task.id)
                     }
                 }
             }

@@ -26,7 +26,7 @@ A minimalist Pomodoro timer with task management for macOS.
 - **Right-Click Menu**: Rename a task or add a subtask right in the row (Enter to save, Esc to cancel), or duplicate it along with its subtasks
 - **Uncomplete**: A task you mark incomplete again goes back where it was, and Tomado asks whether its completed subtasks should come back too
 - **Subtasks**: Organize tasks hierarchically with drag & drop — drop onto a row to nest it, drop onto the line between rows (or below the list) to pull it back out
-- **Auto-cascade**: Confirmation modal when completing a parent with incomplete subtasks; when the last subtask is done, focus returns to the parent so you decide when it is finished; otherwise auto-advances to the next task
+- **Auto-cascade**: Confirmation modal when completing a parent with incomplete subtasks; when the last subtask is done, focus returns to the parent so you decide when it is finished; otherwise auto-advances to the next subtask of the same parent, or to the top of the list. The selected task is remembered across launches
 - **View Modes**: Toggle between separated view and hierarchy view
 - **Minimal Mode**: Compact floating window showing only the timer — small, draggable, optionally always-on-top
 - **Strict Break**: Optional fullscreen break overlay with rotating wellness reminders, hold-to-skip
@@ -212,7 +212,7 @@ macOS向けのミニマリストなポモドーロタイマー＆タスク管理
 - **右クリックメニュー**: 行の中で名前変更・サブタスク追加（Enter で確定、Esc で取消）。タスクの複製（サブタスクも一緒に）
 - **未完了に戻す**: 元の位置に戻る。完了済みのサブタスクがあれば、それも戻すか確認
 - **サブタスク**: ドラッグ＆ドロップで階層的にタスクを整理。行の上に落とすとサブタスク化、行間のラインやリスト下端に落とすとその階層に引き上げ
-- **自動カスケード**: 親タスク完了時に未完了サブタスクがあれば確認モーダル。最後のサブタスクを終えると親へ戻る（親の完了は自分で ⌘D）。それ以外は次の未完了タスクへ自動遷移
+- **自動カスケード**: 親タスク完了時に未完了サブタスクがあれば確認モーダル。最後のサブタスクを終えると親へ戻る（親の完了は自分で ⌘D）。それ以外は同じ親の次のサブタスク（無ければ一覧の先頭）へ自動遷移。選んでいたタスクは再起動しても覚えている
 - **ビューモード**: 分離ビューと階層ビューを切り替え
 - **ミニマルモード**: タイマーだけの小さな浮遊ウィンドウ。ドラッグ移動可、最前面固定オプション
 - **厳格な休憩**: 休憩中に全画面オーバーレイ + ローテーションするウェルネス提示 + 長押しスキップ

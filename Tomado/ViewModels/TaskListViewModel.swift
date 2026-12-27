@@ -5,9 +5,17 @@ import SwiftUI
 @MainActor
 public class TaskListViewModel: ObservableObject {
     @Published public var taskList: TaskList = TaskList()
-    @Published public var currentTaskId: String?  // 現在選択中のタスクID
+    /// 現在選択中のタスクID。再起動しても続きから始められるよう覚えておく
+    @Published public var currentTaskId: String? {
+        didSet {
+            guard currentTaskId != oldValue else { return }
+            UserDefaults.standard.set(currentTaskId, forKey: Self.currentTaskKey)
+        }
+    }
 
     private let storageURL: URL
+
+    private static let currentTaskKey = "currentTaskId"
 
     /// ソート前の手動順序スナップショット（ソート状態を解除したときに復元する）
     private static let manualOrderKey = "manualTaskOrder"
@@ -26,6 +34,10 @@ public class TaskListViewModel: ObservableObject {
         try? fileManager.createDirectory(at: appDir, withIntermediateDirectories: true)
         self.storageURL = appDir.appendingPathComponent("tasks.json")
         load()
+        // 消えた・完了したタスクを指していたら選ばれず、一覧の先頭から始まる
+        if let savedId = UserDefaults.standard.string(forKey: Self.currentTaskKey) {
+            selectTask(id: savedId)
+        }
         observePomodoroProgress()
     }
 
@@ -185,9 +197,10 @@ public class TaskListViewModel: ObservableObject {
 
         // 完了タスクを末尾に移動
         let completedIds = Set([id] + subtaskIds)
-        if let index = updatedTasks.firstIndex(where: { $0.id == id }),
-           let next = updatedTasks[(index + 1)...].first(where: { !completedIds.contains($0.id) && !$0.isCompleted }) {
-            restoreAnchors[id] = next.id
+        if let index = updatedTasks.firstIndex(where: { $0.id == id }) {
+            // 後ろに何も無ければ nil。前に完了したときの古い目印を残さない
+            restoreAnchors[id] = updatedTasks[(index + 1)...]
+                .first { !completedIds.contains($0.id) && !$0.isCompleted }?.id
         }
         let completedTasks = updatedTasks.filter { completedIds.contains($0.id) }
         updatedTasks.removeAll { completedIds.contains($0.id) }
@@ -1057,10 +1070,20 @@ public class TaskListViewModel: ObservableObject {
     }
 
     /// 完了後に次の未完了タスクへ自動遷移（集中状態の保護）
-    public func advanceToNextTask() {
-        if let next = taskList.nextTask {
+    /// サブタスクを終えたら同じ親の残りへ進む。一覧の先頭へ飛ぶと、途中のプロジェクトから離れてしまう
+    public func advanceToNextTask(after completedId: String) {
+        let next = nextInSameParent(after: completedId) ?? taskList.nextTask
+        if let next {
             currentTaskId = next.id
         }
+    }
+
+    /// 同じ親の下に残っている未完了タスク。すぐ後ろにあったものを優先し、無ければ先頭の残り
+    private func nextInSameParent(after completedId: String) -> TodoTask? {
+        guard let parentId = taskList.tasks.first(where: { $0.id == completedId })?.parentId else { return nil }
+        let remaining = Set(getSubtaskIds(for: parentId))
+        let candidates = taskList.tasks.filter { !$0.isCompleted && remaining.contains($0.id) }
+        return candidates.first { $0.id == restoreAnchors[completedId] } ?? candidates.first
     }
 
     /// Quick Capture: 軽量タスクを末尾に追加（ソート影響なし、低優先度）
