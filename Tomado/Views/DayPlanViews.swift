@@ -586,7 +586,8 @@ struct PlannerCalendarSettings: View {
     private func isValidURL(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         guard let url = URL(string: trimmed), let scheme = url.scheme?.lowercased() else { return false }
-        return ["http", "https", "webcal"].contains(scheme) && url.host != nil && !icsURLs.contains(trimmed)
+        // http:// は macOS が通信を止めるので、受け付けても黙って何も出ない
+        return ["https", "webcal"].contains(scheme) && url.host != nil && !icsURLs.contains(trimmed)
     }
 
     private func addURL() {

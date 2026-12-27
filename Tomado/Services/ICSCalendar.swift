@@ -2,10 +2,10 @@ import Foundation
 
 /// ics（iCalendar）から「ある 1 日の時間を塞ぐ予定」を取り出す、最小限の読み取り
 /// 対応: 時刻指定の VEVENT、TZID / UTC / 浮動時刻、DURATION、EXDATE、RECURRENCE-ID による差し替え、
-/// RRULE の DAILY / WEEKLY(BYDAY) / MONTHLY / YEARLY と INTERVAL・COUNT・UNTIL。
+/// RRULE の DAILY / WEEKLY(BYDAY) / MONTHLY(BYDAY・BYSETPOS・BYMONTHDAY) / YEARLY と INTERVAL・COUNT・UNTIL。
 /// それ以外の BYxxx を含む繰り返しは展開を諦め、初回だけ扱う（間違った日に塞ぐよりは取りこぼすほうを選ぶ）
 enum ICSCalendar {
-    struct Event {
+    struct Event: Sendable {
         var uid = ""
         var summary = ""
         var start: Date?
@@ -37,8 +37,9 @@ enum ICSCalendar {
 
         var events: [Event] = []
         var current: Event?
+        var nested = 0  // VEVENT の中の VALARM など。中の SUMMARY や DURATION は予定本体のものではない
         for line in unfolded.split(separator: "\n", omittingEmptySubsequences: true) {
-            guard let colon = line.firstIndex(of: ":") else { continue }
+            guard let colon = firstUnquotedColon(in: line) else { continue }
             let head = line[..<colon].split(separator: ";").map(String.init)
             let value = String(line[line.index(after: colon)...])
             guard let name = head.first?.uppercased() else { continue }
@@ -52,9 +53,13 @@ enum ICSCalendar {
             if name == "END", value == "VEVENT" {
                 if let event = current { events.append(event) }
                 current = nil
+                nested = 0
                 continue
             }
             guard current != nil else { continue }
+            if name == "BEGIN" { nested += 1; continue }
+            if name == "END" { nested = max(0, nested - 1); continue }
+            guard nested == 0 else { continue }
 
             switch name {
             case "UID": current?.uid = value
@@ -85,6 +90,15 @@ enum ICSCalendar {
             }
         }
         return events
+    }
+
+    /// 名前と値を分けるコロン。Outlook は TZID="(UTC+09:00) Osaka, …" のように引用符の中にもコロンを書く
+    private static func firstUnquotedColon(in line: Substring) -> Substring.Index? {
+        var quoted = false
+        return line.firstIndex { character in
+            if character == "\"" { quoted.toggle() }
+            return character == ":" && !quoted
+        }
     }
 
     // MARK: - Occurrences
@@ -122,7 +136,9 @@ enum ICSCalendar {
     private static func occurrenceStarts(_ event: Event, start: Date, before limit: Date) -> [Date] {
         guard let rule = event.rrule, let freq = rule["FREQ"]?.uppercased() else { return [start] }
         let byParts = Set(rule.keys.filter { $0.hasPrefix("BY") })
-        let supported = byParts.isEmpty || (freq == "WEEKLY" && byParts == ["BYDAY"])
+        let supported = byParts.isEmpty
+            || (freq == "WEEKLY" && byParts == ["BYDAY"])
+            || (freq == "MONTHLY" && [["BYDAY"], ["BYDAY", "BYSETPOS"], ["BYMONTHDAY"]].contains(byParts))
         guard supported else { return [start] }
 
         var calendar = Calendar(identifier: .gregorian)
@@ -148,15 +164,33 @@ enum ICSCalendar {
         // 古い繰り返しでも止まるよう上限を置く（毎日 × 約 30 年）
         let maxSteps = 12_000
         switch freq {
-        case "DAILY", "MONTHLY", "YEARLY":
-            let unit: Calendar.Component = freq == "DAILY" ? .day : freq == "MONTHLY" ? .month : .year
+        case "DAILY", "YEARLY":
+            let day = calendar.component(.day, from: start)
             for step in 0..<maxSteps {
-                guard let date = calendar.date(byAdding: unit, value: step * interval, to: start),
-                      emit(date) else { break }
+                guard let date = calendar.date(
+                    byAdding: freq == "DAILY" ? .day : .year, value: step * interval, to: start) else { break }
+                // 2/29 の毎年の予定は、平年には無い（2/28 に寄せない）
+                if freq == "YEARLY", calendar.component(.day, from: date) != day {
+                    if date >= limit { break }
+                    continue
+                }
+                if !emit(date) { break }
+            }
+        case "MONTHLY":
+            let first = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: start)
+            months: for step in 0..<(maxSteps / 30) {
+                var month = first
+                month.day = 1
+                month.month = (first.month ?? 1) + step * interval
+                guard let monthStart = calendar.date(from: month), monthStart < limit else { break }
+                for day in monthDays(rule, defaultDay: first.day ?? 1, monthStart: monthStart, calendar: calendar) {
+                    guard let date = calendar.date(byAdding: .day, value: day - 1, to: monthStart) else { continue }
+                    if date < start { continue }
+                    if !emit(date) { break months }
+                }
             }
         case "WEEKLY":
             // 週は月曜始まり（RFC 5545 の WKST 既定値）で数える
-            let weekdayCodes = ["SU": 1, "MO": 2, "TU": 3, "WE": 4, "TH": 5, "FR": 6, "SA": 7]
             let startWeekday = calendar.component(.weekday, from: start)
             let days = rule["BYDAY"].map { value in
                 value.split(separator: ",").compactMap { weekdayCodes[String($0.suffix(2))] }
@@ -179,6 +213,42 @@ enum ICSCalendar {
         return results
     }
 
+    /// 月次の繰り返しが、その月の何日に当たるか（昇順）。31 日のように、その月に無い日は含めない
+    private static func monthDays(
+        _ rule: [String: String], defaultDay: Int, monthStart: Date, calendar: Calendar
+    ) -> [Int] {
+        guard let length = calendar.range(of: .day, in: .month, for: monthStart)?.count else { return [] }
+
+        guard let byDay = rule["BYDAY"] else {
+            let days = rule["BYMONTHDAY"].map { $0.split(separator: ",").compactMap { Int($0) } } ?? [defaultDay]
+            // 負の数は月末から数える（-1 = 末日）
+            return Set(days.map { $0 < 0 ? length + 1 + $0 : $0 }).filter { (1...length).contains($0) }.sorted()
+        }
+
+        let firstWeekday = calendar.component(.weekday, from: monthStart)
+        var days: Set<Int> = []
+        for item in byDay.split(separator: ",") {
+            guard let weekday = weekdayCodes[String(item.suffix(2))] else { continue }
+            let matches = Array(stride(from: 1 + (weekday - firstWeekday + 7) % 7, through: length, by: 7))
+            // 2TU = 第 2 火曜、-1FR = 最終金曜、TU だけなら毎週の火曜
+            guard let ordinal = Int(item.dropLast(2)) else {
+                days.formUnion(matches)
+                continue
+            }
+            let index = ordinal > 0 ? ordinal - 1 : matches.count + ordinal
+            if matches.indices.contains(index) { days.insert(matches[index]) }
+        }
+        let sorted = days.sorted()
+        // Outlook は第 2 火曜を BYDAY=TU;BYSETPOS=2 と書く
+        guard let positions = rule["BYSETPOS"] else { return sorted }
+        return Set(positions.split(separator: ",").compactMap { Int($0) }
+            .map { $0 > 0 ? $0 - 1 : sorted.count + $0 }
+            .filter { sorted.indices.contains($0) }
+            .map { sorted[$0] }).sorted()
+    }
+
+    private static let weekdayCodes = ["SU": 1, "MO": 2, "TU": 3, "WE": 4, "TH": 5, "FR": 6, "SA": 7]
+
     // MARK: - Values
 
     private static func parseDate(
@@ -190,13 +260,19 @@ enum ICSCalendar {
             isUTC ? TimeZone(identifier: "UTC")!
             : params["TZID"].flatMap { TimeZone(identifier: $0) } ?? fallbackZone
 
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.timeZone = zone
-        formatter.dateFormat = isDate ? "yyyyMMdd" : "yyyyMMdd'T'HHmmss"
-        let raw = isUTC ? String(value.dropLast()) : value
-        guard let date = formatter.date(from: raw) else { return nil }
+        // 予定の数だけ呼ばれるので、DateFormatter は使わない（数千件で秒単位の差になる）
+        let digits = value.utf8.filter { (48...57).contains($0) }.map { Int($0) - 48 }
+        guard digits.count == 14 || (isDate && digits.count == 8) else { return nil }
+        func number(_ range: Range<Int>) -> Int { digits[range].reduce(0) { $0 * 10 + $1 } }
+        var components = DateComponents(year: number(0..<4), month: number(4..<6), day: number(6..<8))
+        if !isDate {
+            components.hour = number(8..<10)
+            components.minute = number(10..<12)
+            components.second = number(12..<14)
+        }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        guard let date = calendar.date(from: components) else { return nil }
         // UTC 指定の予定でも、繰り返しの展開はローカルの壁時計で行う
         return (date, isUTC ? .current : zone, isDate)
     }

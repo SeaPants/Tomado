@@ -44,7 +44,7 @@ public final class DayPlanner: ObservableObject {
     private var calendarSettings = CalendarSettings()
     private var macBusy: [BusyBlock] = [] { didSet { mergeBusy() } }
     private var icsBusy: [BusyBlock] = [] { didSet { mergeBusy() } }
-    private var icsTexts: [String: String] = [:]  // URL -> 最後に取れた ics の中身
+    private var icsEvents: [String: [ICSCalendar.Event]] = [:]  // URL -> 最後に取れた ics の予定
     private var lastICSFetchAt: Date?
     private var macReloadGeneration = 0  // 重なった読み直しのうち、最後のものだけ結果を使う
 
@@ -142,6 +142,7 @@ public final class DayPlanner: ObservableObject {
         history[plan.day] = plan
         plan = history[today] ?? DayPlan(day: today)
         dismissedSuggestionId = nil
+        panelTopSlot = nil  // 前の日に見ていた時刻ではなく、今のあたりから開く
         save()
         reloadMacBusy()
         rebuildICSBusy()
@@ -168,7 +169,11 @@ public final class DayPlanner: ObservableObject {
     }
 
     private func mergeBusy() {
-        busy = (macBusy + icsBusy).sorted { $0.startSlot < $1.startSlot }
+        // 同じカレンダーを Mac と ics の両方で読んでいると同じ予定が 2 つ来るので、1 つにまとめる
+        var seen: Set<String> = []
+        busy = (macBusy + icsBusy)
+            .filter { seen.insert("\($0.startSlot)-\($0.endSlot) \($0.title)").inserted }
+            .sorted { $0.startSlot < $1.startSlot }
     }
 
     /// Mac のカレンダー（選んだものだけ）から今日の予定を引き直す。初回は許可を求める
@@ -202,9 +207,15 @@ public final class DayPlanner: ObservableObject {
             macBusy = eventStore.events(matching: predicate)
                 // 終日予定と「空き時間」扱いの予定は作業時間を塞がない
                 .filter { !$0.isAllDay && $0.availability != .free }
+                // 中止になった予定と、自分が辞退した招待も同じ
+                .filter { event in
+                    event.status != .canceled
+                        && event.attendees?.first(where: \.isCurrentUser)?.participantStatus != .declined
+                }
                 .compactMap { event in
                     busyBlock(
-                        id: "ek:" + (event.eventIdentifier ?? UUID().uuidString),
+                        // 1 日に何度もある繰り返しは同じ ID で来るので、開始時刻で区別する
+                        id: "ek:\(event.eventIdentifier ?? UUID().uuidString)@\(event.startDate.timeIntervalSince1970)",
                         title: event.title ?? "", start: event.startDate, end: event.endDate, in: day)
                 }
         }
@@ -214,10 +225,10 @@ public final class DayPlanner: ObservableObject {
     public func refreshICS() {
         lastICSFetchAt = Date()
         let urls = calendarSettings.icsURLs
-        icsTexts = icsTexts.filter { urls.contains($0.key) }
-        for url in urls where icsTexts[url] == nil {
+        icsEvents = icsEvents.filter { urls.contains($0.key) }
+        for url in urls where icsEvents[url] == nil {
             if let cached = try? String(contentsOf: icsCacheURL(for: url), encoding: .utf8) {
-                icsTexts[url] = cached
+                icsEvents[url] = ICSCalendar.parse(cached)
             }
         }
         rebuildICSBusy()
@@ -229,9 +240,12 @@ public final class DayPlanner: ObservableObject {
             Task { @MainActor in
                 guard let (data, response) = try? await URLSession.shared.data(from: url),
                       (response as? HTTPURLResponse)?.statusCode ?? 200 < 400,
-                      let text = String(data: data, encoding: .utf8), text.contains("BEGIN:VCALENDAR"),
-                      calendarSettings.icsURLs.contains(urlString) else { return }
-                icsTexts[urlString] = text
+                      let text = String(data: data, encoding: .utf8), text.contains("BEGIN:VCALENDAR")
+                else { return }
+                // 数年ぶんの予定が入った ics は読むだけで時間がかかるので、画面を止めないよう裏で読む
+                let events = await Task.detached { ICSCalendar.parse(text) }.value
+                guard calendarSettings.icsURLs.contains(urlString) else { return }
+                icsEvents[urlString] = events
                 try? text.write(to: icsCacheURL(for: urlString), atomically: true, encoding: .utf8)
                 rebuildICSBusy()
             }
@@ -240,8 +254,8 @@ public final class DayPlanner: ObservableObject {
 
     private func rebuildICSBusy() {
         let day = todayInterval()
-        icsBusy = icsTexts.sorted { $0.key < $1.key }.flatMap { url, text in
-            ICSCalendar.occurrences(of: ICSCalendar.parse(text), in: day).enumerated().compactMap { index, occurrence in
+        icsBusy = icsEvents.sorted { $0.key < $1.key }.flatMap { url, events in
+            ICSCalendar.occurrences(of: events, in: day).enumerated().compactMap { index, occurrence in
                 busyBlock(
                     id: "ics:\(url)#\(index)", title: occurrence.title,
                     start: occurrence.start, end: occurrence.end, in: day)
@@ -376,8 +390,14 @@ public final class DayPlanner: ObservableObject {
     // MARK: - Persistence
 
     private func load() {
-        guard let data = try? Data(contentsOf: storageURL),
-              let decoded = try? JSONDecoder().decode([String: DayPlan].self, from: data) else { return }
+        guard let data = try? Data(contentsOf: storageURL) else { return }
+        guard let decoded = try? JSONDecoder().decode([String: DayPlan].self, from: data) else {
+            // このまま始めると次の保存で 30 日ぶんを上書きするので、元データは退避しておく（tasks.json と同じ扱い）
+            let backupURL = storageURL.deletingLastPathComponent().appendingPathComponent("dayplans.corrupt.json")
+            try? FileManager.default.removeItem(at: backupURL)
+            try? FileManager.default.copyItem(at: storageURL, to: backupURL)
+            return
+        }
         history = decoded
         if let today = history[plan.day] { plan = today }
     }
