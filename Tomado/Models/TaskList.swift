@@ -14,20 +14,39 @@ public struct TaskList: Codable {
     /// 同じ優先度の場合は元の順序を維持（stable sort、ユーザの手動順序を尊重）
     /// ascending: falseなら優先度が高い順、trueなら低い順
     public mutating func sort(ascending: Bool = false) {
+        sortRoots {
+            ascending ? $0.priority.rawValue < $1.priority.rawValue : $0.priority.rawValue > $1.priority.rawValue
+        }
+    }
+
+    /// 締切の近い順。サブタスクの締切も親の締切として数え、締切の無いものは後ろに残す
+    public mutating func sortByDue() {
+        var earliest: [String: Date] = [:]
+        let open = tasks.filter { !$0.isCompleted }
+        let byId = Dictionary(open.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for task in open {
+            guard let due = task.due else { continue }
+            var cursor: TodoTask? = task
+            var visited: Set<String> = []
+            while let item = cursor, visited.insert(item.id).inserted {
+                earliest[item.id] = min(earliest[item.id] ?? due, due)
+                cursor = item.parentId.flatMap { byId[$0] }
+            }
+        }
+        sortRoots { (earliest[$0.id] ?? .distantFuture) < (earliest[$1.id] ?? .distantFuture) }
+    }
+
+    private mutating func sortRoots(_ isBefore: (TodoTask, TodoTask) -> Bool) {
         let incomplete = tasks.filter { !$0.isCompleted }
         let completed = tasks.filter { $0.isCompleted }
 
-        // ルートタスクをソート（同優先度時は元の順序を維持: indexed sort で stable に）
+        // ルートタスクをソート（同順なら元の順序を維持: indexed sort で stable に）
         let indexedRoots = incomplete.filter { $0.isRoot }.enumerated()
             .map { (index: $0.offset, task: $0.element) }
         let sortedRoots = indexedRoots
             .sorted { lhs, rhs in
-                if lhs.task.priority.rawValue != rhs.task.priority.rawValue {
-                    return ascending
-                        ? lhs.task.priority.rawValue < rhs.task.priority.rawValue
-                        : lhs.task.priority.rawValue > rhs.task.priority.rawValue
-                }
-                // tie: 元の順序を維持
+                if isBefore(lhs.task, rhs.task) { return true }
+                if isBefore(rhs.task, lhs.task) { return false }
                 return lhs.index < rhs.index
             }
             .map { $0.task }

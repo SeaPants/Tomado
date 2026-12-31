@@ -23,15 +23,23 @@ A minimalist Pomodoro timer with task management for macOS.
 - **Timetable Mode**: Wall-clock Pomodoro — phases are decided by your class/period schedule, not by when you press play
 - **Task Management**: Simple task list with priority levels (!, !!, !!!); new tasks land at the top of their priority group (switchable to the bottom in Settings)
 - **Task Notes**: Attach context to a task via indented bullets (`-` lines under a task)
-- **Right-Click Menu**: Rename a task or add a subtask right in the row (Enter to save, Esc to cancel), or duplicate it along with its subtasks
+- **Right-Click Menu**: Rename a task or add a subtask right in the row (Enter to save, Esc to cancel), edit its notes, or duplicate it along with its subtasks
+- **Undo**: ⌘Z takes back any change to your tasks, and a cycle reset
+- **Honest Time**: Each task shows the time you actually worked. Sleep is never counted, and when a break ends while you are away, the next session waits until you touch the keyboard or mouse (can be turned off)
+- **Automatic Tracking**: While Tomado is running, it logs which app is in front (name and time only, kept on your Mac). For apps you choose, work is logged by window title instead, which needs the Screen Recording permission. Work done in parallel overlaps, so three things in one hour count as three hours. The log stands on its own; put an entry into a task once and the same work goes there by itself. Off by default (Settings → Tracking)
+- **Do Later**: ⌘L moves a task behind the others of the same priority (or behind its sibling subtasks) and picks the next one. The priority order never changes
+- **Due Dates**: Start a title with a date ("1/15 Report", "tomorrow Report") and it becomes the due date, highlighted as it gets close. Sort by due date from the "…" menu
+- **Review**: ⌘⇧Y shows where your time went, by day or week
+- **Quiet During Calls**: While any app uses the microphone, phase changes arrive as notifications only: no sounds and no full-screen break
+- **Menu Bar & Global Shortcuts**: Time left in the menu bar; ⌃⌥P and ⌃⌥I work from any app (both can be turned off)
 - **Uncomplete**: A task you mark incomplete again goes back where it was, and Tomado asks whether its completed subtasks should come back too
 - **Subtasks**: Organize tasks hierarchically with drag & drop — drop onto a row to nest it, drop onto the line between rows (or below the list) to pull it back out
 - **Auto-cascade**: Confirmation modal when completing a parent with incomplete subtasks; when the last subtask is done, focus returns to the parent so you decide when it is finished; otherwise auto-advances to the next subtask of the same parent, or to the top of the list. The selected task is remembered across launches
 - **View Modes**: Toggle between separated view and hierarchy view
 - **Minimal Mode**: Compact floating window showing only the timer — small, draggable, optionally always-on-top
 - **Strict Break**: Optional fullscreen break overlay with rotating wellness reminders, hold-to-skip
-- **Quick Capture**: Capture stray thoughts mid-focus without breaking flow (⌘⇧I)
-- **Day Plan**: A strip of today's 15-minute boxes under the timer (light = planned, solid = worked). Open the side panel (⌘⇧D) and drag tasks onto the timeline; drag a block to move it, drag its bottom edge to resize, drag it sideways out of the timeline to remove it. Optionally show calendar events as busy so you plan only into free time: pick which Mac calendars to read, and/or add ics URLs (Settings → Busy Time). The hours shown are set in Settings → Day Plan. When a planned block starts, Tomado suggests switching to it (⌘J) without changing your task on its own
+- **Quick Capture**: Capture stray thoughts from any app without breaking flow (⌘⇧I, or ⌃⌥I anywhere); they go to the end of the list
+- **Day Plan**: A strip of today's 15-minute boxes under the timer (light = planned, solid = worked). Open the side panel (⌘⇧D) and drag tasks onto the timeline; drag a block to move it, drag its bottom edge to resize, drag it sideways out of the timeline to remove it. Browse the last 30 days with the arrows, and place what was left from your last plan in one click. Optionally show calendar events as busy so you plan only into free time: pick which Mac calendars to read, and/or add ics URLs and set the hours shown (Settings → Plan). When a planned block starts, Tomado suggests switching to it (⌘J) without changing your task on its own
 - **Completion Burst**: A small check-and-sparkle on completion, with confetti for bigger wins (finishing a task with subtasks, or the last subtask)
 - **Keyboard-First**: Comprehensive keyboard shortcuts for all actions
 - **Import/Export**: Markdown-based clipboard import/export with hierarchy and notes
@@ -59,6 +67,11 @@ A minimalist Pomodoro timer with task management for macOS.
 | ⌘⇧I | Quick Capture (capture without breaking focus) |
 | ⌘⇧D | Toggle day plan panel |
 | ⌘J | Switch to the planned task |
+| ⌘Z / ⌘⇧Z | Undo / Redo |
+| ↑ / ↓ | Select a task (while the input field is empty) |
+| ⌘, | Settings |
+| ⌃⌥P | Play/Pause from any app |
+| ⌃⌥I | Quick Capture from any app |
 | ⌘⌫ | Delete completed tasks |
 | ⌘⇧⌫ | Delete all tasks |
 | ⌘⌥V | Import from clipboard |
@@ -209,15 +222,23 @@ macOS向けのミニマリストなポモドーロタイマー＆タスク管理
 - **時間割モード**: 絶対時刻ベースのポモドーロ。押した時刻ではなく時限表がフェーズを決める
 - **タスク管理**: 優先度付き（!, !!, !!!）のシンプルなタスクリスト
 - **タスクメモ**: タスク配下のインデント `-` 行を文脈メモとして保持
-- **右クリックメニュー**: 行の中で名前変更・サブタスク追加（Enter で確定、Esc で取消）。タスクの複製（サブタスクも一緒に）
+- **右クリックメニュー**: 行の中で名前変更・サブタスク追加（Enter で確定、Esc で取消）、メモの編集、タスクの複製（サブタスクも一緒に）
+- **元に戻す**: タスクへの操作とサイクルのリセットは ⌘Z で戻せる
+- **正確な作業時間**: タスクごとに実際に作業した時間を表示。スリープ中は数えず、休憩の終わりに席を外していれば、キーボードかマウスに触れるまで次の作業を始めない（設定でオフにできる）
+- **作業の自動記録**: Tomado の起動中、前面にあるアプリ（名前と時間だけ。Mac の外には出さない）を記録する。選んだアプリは、ウィンドウのタイトルごとに分けて記録する（「画面収録」の許可が必要）。並行した作業は重ねて数えるので、1 時間に 3 件なら 3 時間になる。記録はそのまま残り、一度タスクに入れた作業は次から自動で入る。初期設定はオフ（設定 → 記録）
+- **後回し**: ⌘L でタスクを同じ優先度の後ろ（サブタスクなら兄弟の後ろ）へ動かし、次のタスクを選ぶ。優先度の並びは崩れない
+- **締切**: 題名を「1/15 レポート」「明日 レポート」のように日付で始めると締切になり、近づくと色で知らせる。「…」メニューから締切順に並べられる
+- **振り返り**: ⌘⇧Y で、何に時間を使ったかを日・週ごとに見られる
+- **通話中は静かに**: どこかのアプリがマイクを使っている間は、区切りを通知だけで知らせる。音は鳴らさず、休憩で画面を覆わない
+- **メニューバーと全体ショートカット**: 残り時間をメニューバーに表示。⌃⌥P と ⌃⌥I はどのアプリからでも使える（どちらもオフにできる）
 - **未完了に戻す**: 元の位置に戻る。完了済みのサブタスクがあれば、それも戻すか確認
 - **サブタスク**: ドラッグ＆ドロップで階層的にタスクを整理。行の上に落とすとサブタスク化、行間のラインやリスト下端に落とすとその階層に引き上げ
 - **自動カスケード**: 親タスク完了時に未完了サブタスクがあれば確認モーダル。最後のサブタスクを終えると親へ戻る（親の完了は自分で ⌘D）。それ以外は同じ親の次のサブタスク（無ければ一覧の先頭）へ自動遷移。選んでいたタスクは再起動しても覚えている
 - **ビューモード**: 分離ビューと階層ビューを切り替え
 - **ミニマルモード**: タイマーだけの小さな浮遊ウィンドウ。ドラッグ移動可、最前面固定オプション
 - **厳格な休憩**: 休憩中に全画面オーバーレイ + ローテーションするウェルネス提示 + 長押しスキップ
-- **クイックキャプチャ**: 集中を切らずに浮かんだ思考を即座に記録 (⌘⇧I)
-- **今日の計画**: タイマーの下に今日を 15 分マスで表示（薄い色が計画、濃い色が実績）。サイドパネル (⌘⇧D) にタスクをドラッグして時間を割り当て、ブロックはドラッグで移動、下端で長さを変更、横に引きずり出すと削除。オプションでカレンダーの予定を埋まりとして表示し、空き時間だけに計画できる。読む Mac のカレンダーはチェックで選べ、ics の URL も追加できる（設定 → 予定で埋める）。表示する時間帯は 設定 → 今日の計画 で選ぶ。計画の時刻になると切り替えを提案 (⌘J)。勝手には切り替えない
+- **クイックキャプチャ**: どのアプリからでも、集中を切らずに浮かんだ思考を記録 (⌘⇧I、ほかのアプリからは ⌃⌥I)。一覧の末尾に入る
+- **今日の計画**: タイマーの下に今日を 15 分マスで表示（薄い色が計画、濃い色が実績）。サイドパネル (⌘⇧D) にタスクをドラッグして時間を割り当て、ブロックはドラッグで移動、下端で長さを変更、横に引きずり出すと削除。矢印で過去 30 日を見返せて、前回の残りはワンクリックで今日に置ける。オプションでカレンダーの予定を埋まりとして表示し、空き時間だけに計画できる。読む Mac のカレンダーはチェックで選べ、ics の URL も追加できる。表示する時間帯もあわせて 設定 → 計画 で選ぶ。計画の時刻になると切り替えを提案 (⌘J)。勝手には切り替えない
 - **完了の演出**: 完了時にチェックと粒が弾ける。サブタスク付きのタスクや最後のサブタスクを終えたときは紙吹雪
 - **キーボード操作**: すべての操作にショートカットキー対応
 - **インポート/エクスポート**: Markdown 形式でクリップボード経由 (階層 + メモ対応)
@@ -245,6 +266,11 @@ macOS向けのミニマリストなポモドーロタイマー＆タスク管理
 | ⌘⇧I | クイックキャプチャ (集中を切らずに記録) |
 | ⌘⇧D | 今日の計画パネル切替 |
 | ⌘J | 計画中のタスクへ切り替え |
+| ⌘Z / ⌘⇧Z | 元に戻す / やり直す |
+| ↑ / ↓ | タスクを選ぶ（入力欄が空のとき） |
+| ⌘, | 設定 |
+| ⌃⌥P | どのアプリからでも再生/停止 |
+| ⌃⌥I | どのアプリからでもクイックキャプチャ |
 | ⌘⌫ | 完了タスクを削除 |
 | ⌘⇧⌫ | すべてのタスクを削除 |
 | ⌘⌥V | クリップボードからインポート |

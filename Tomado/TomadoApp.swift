@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @main
@@ -10,11 +11,9 @@ public struct TomadoApp: App {
     public var body: some Scene {
         // 実際のメインウィンドウは AppDelegate で AppKit 直接生成して
         // SwiftUI WindowGroup の不確実な lifecycle 管理から逃れる。
-        // Settings scene はアプリメニューに ⌘, を生やすので、中身も本物の設定にしておく
-        // （空にすると ⌘, が白紙のウィンドウを開いてしまう）
-        Settings {
-            SettingsView(timer: appDelegate.pomodoroTimer)
-        }
+        // 設定も自前の窓なので（SettingsWindowController）、この Scene はメニューを載せるためだけにある
+        Settings { EmptyView() }
+            .commands { TomadoCommands() }
     }
 }
 
@@ -29,6 +28,9 @@ final class TomadoAppDelegate: NSObject, NSApplicationDelegate, ObservableObject
 
     private(set) var mainWindow: NSWindow?
     private let minimalController = MinimalWindowController()
+    private lazy var statusBar = StatusBarController(timer: pomodoroTimer, taskList: taskListViewModel)
+    private var startSubscription: AnyCancellable?
+    private let arrowKeys = ArrowKeyMonitor()
 
     /// ミニマルモードの真の状態。view は読み取り、変更は toggleMinimalMode() を通す
     @Published private(set) var isMinimalMode: Bool = false
@@ -39,8 +41,27 @@ final class TomadoAppDelegate: NSObject, NSApplicationDelegate, ObservableObject
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        _ = MenuTracking.shared  // 開閉の見張りを始める
         applyPresetDurationsOnFirstLaunch()
+        // 計画がタスクを見始める前に、古いタスクへ作業時間を入れておく
+        taskListViewModel.adoptWorkedSeconds(dayPlanner.workedSecondsByTask)
         dayPlanner.attach(timer: pomodoroTimer)
+        dayPlanner.attach(taskList: taskListViewModel)
+        pomodoroTimer.onPhaseChange = { [weak self] phase in
+            guard let self else { return }
+            PhaseNotifier.notify(
+                entering: phase, taskTitle: self.taskListViewModel.currentTask?.title,
+                isAwaitingReturn: self.pomodoroTimer.isAwaitingReturn)
+        }
+
+        // 通知の許可は、起動した途端ではなく、初めてタイマーを使うときに聞く
+        startSubscription = pomodoroTimer.$isRunning.filter { $0 }.first().sink { _ in
+            PhaseNotifier.preparePermissionForCalls()
+        }
+        dayPlanner.onCredit = { [weak self] taskId, seconds in
+            self?.taskListViewModel.adjustWork(seconds: seconds, taskId: taskId)
+        }
+        AppTracker.shared.attach(planner: dayPlanner, taskList: taskListViewModel)
 
         // 初回タスク選択（前回選んでいたタスク、無ければ先頭）
         if let currentTask = taskListViewModel.currentTask {
@@ -49,6 +70,28 @@ final class TomadoAppDelegate: NSObject, NSApplicationDelegate, ObservableObject
         // 起動時は必ず標準モード開始（前回ミニマルだったら復元はせず、安全側に倒す）
         isMinimalMode = false
         showMainWindow()
+        applyStatusBar()
+        GlobalShortcuts.shared.apply()
+        arrowKeys.start()
+    }
+
+    func applyStatusBar() { statusBar.apply() }
+
+    func toggleTimer() { pomodoroTimer.toggle() }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        AppTracker.shared.finish()
+    }
+
+    func isMinimalWindow(_ window: NSWindow) -> Bool { minimalController.owns(window) }
+
+    /// いまの表示（標準かミニマル）のまま前に出す
+    func bringToFront() {
+        if isMinimalMode {
+            applyMinimalMode()
+        } else {
+            showMainWindow()
+        }
     }
 
     /// 初回起動時、タイマーの時間をフッターに出ているプリセット（既定は 🐇 Short Focus）に合わせる。

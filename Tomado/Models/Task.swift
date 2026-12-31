@@ -21,6 +21,8 @@ public struct TodoTask: Identifiable, Codable, Hashable, Sendable {
     public var priority: Priority
     public var isCompleted: Bool
     public var pomodoros: Int  // 実績ポモドーロ数
+    /// 実際に作業した秒数。この項目ができる前のタスクは nil（そのときは回数を出す）
+    public var workedSeconds: Int?
     public var createdAt: Date
     public var parentId: String?  // 親タスクのID（nilならルートタスク）
     public var indentLevel: Int   // インデントレベル（0=ルート）
@@ -32,6 +34,7 @@ public struct TodoTask: Identifiable, Codable, Hashable, Sendable {
         priority: Priority = .medium,
         isCompleted: Bool = false,
         pomodoros: Int = 0,
+        workedSeconds: Int? = nil,
         createdAt: Date = Date(),
         parentId: String? = nil,
         indentLevel: Int = 0,
@@ -42,6 +45,7 @@ public struct TodoTask: Identifiable, Codable, Hashable, Sendable {
         self.priority = priority
         self.isCompleted = isCompleted
         self.pomodoros = pomodoros
+        self.workedSeconds = workedSeconds
         self.createdAt = createdAt
         self.parentId = parentId
         self.indentLevel = indentLevel
@@ -54,6 +58,12 @@ public struct TodoTask: Identifiable, Codable, Hashable, Sendable {
 
     public mutating func addPomodoro() {
         pomodoros += 1
+    }
+
+    /// 行に出す実績。時間が分かればそれを、古いタスクは回数を出す
+    public var effortLabel: String? {
+        if let workedSeconds, workedSeconds >= 60 { return DayPlanFormat.duration(seconds: workedSeconds) }
+        return pomodoros > 0 ? "\(pomodoros)×" : nil
     }
 
     /// ルートタスクかどうか

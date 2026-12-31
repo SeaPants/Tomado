@@ -1,3 +1,4 @@
+import Combine
 import EventKit
 import Foundation
 
@@ -18,6 +19,13 @@ public final class DayPlanner: ObservableObject {
     /// 計画パネルで最後に一番上に見えていたマス（開き直したときにそこから出す）。
     /// スクロールのたびに書かれるので @Published にはしない（全体の再描画を招く）
     public var panelTopSlot: Int?
+    /// パネルで見ている過去の日（nil なら今日）
+    @Published public private(set) var viewingDay: String?
+    public static let paletteSize = 8
+
+    private var taskSubscription: AnyCancellable?
+    /// タスクが消えて外したブロック。削除を取り消したら戻す（その日のうちだけ覚えておく）
+    private var detachedBlocks: [TimeBlock] = []
 
     /// 設定のキー
     public static let startHourKey = "plannerStartHour"
@@ -39,6 +47,15 @@ public final class DayPlanner: ObservableObject {
     private weak var timer: PomodoroTimer?
     private var sampler: Timer?
     private var lastSampleAt: Date?
+    private var knownTitles: [String: String] = [:]
+    private var liveTaskIds: Set<String>?  // 一覧にあるタスク（一覧につなぐまでは nil）
+    private var doneTaskIds: Set<String> = []
+    /// メニューを開いている間に測った実績。閉じてから載せる
+    private var heldWork: [Work] = []
+    private typealias Work = (day: String, slot: Int, taskId: String, seconds: Int, span: TimeSpan)
+
+    /// 自動記録から振り分けた時間を、タスクの作業時間へ渡す（増えた分。減ったら負）
+    var onCredit: ((_ taskId: String, _ seconds: Int) -> Void)?
     private let eventStore = EKEventStore()
     private var lastHourRange: [Int?] = []
     private var calendarSettings = CalendarSettings()
@@ -117,7 +134,71 @@ public final class DayPlanner: ObservableObject {
         sampler = ticker
     }
 
-    private func sample(now: Date) {
+    /// タスク一覧の変化に追従する。ミニマル表示でも動くよう、画面ではなくここで見る
+    public func attach(taskList: TaskListViewModel) {
+        taskSubscription = taskList.$taskList.sink { [weak self] list in
+            self?.syncBlocks(with: list.tasks)
+            self?.rememberTitles(of: list.tasks)
+            self?.syncRemovedTasks(list.tasks)
+        }
+    }
+
+    /// 題名が変わったりタスクが消えたりする前に、記録のある日へ控える
+    private func rememberTitles(of tasks: [TodoTask]) {
+        let titles = Dictionary(tasks.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        guard titles != knownTitles else { return }
+        let all = knownTitles.merging(titles) { $1 }
+        knownTitles = titles
+        for day in [plan] + history.values.filter({ $0.day != plan.day }) {
+            let changed = all.filter { day.workedTaskIds.contains($0.key) && day.titles?[$0.key] != $0.value }
+            guard !changed.isEmpty else { continue }
+            edit(day: day.day) { $0.titles = ($0.titles ?? [:]).merging(changed) { $1 } }
+        }
+    }
+
+    /// 消されたタスクの記録は、まだタスクに入れていないものへ戻す。戻ってきたらつなぎ直す。
+    /// ここではタスクの作業時間に触らない（取り消しで戻るタスクは、消える前の時間を持って戻ってくる）
+    private func syncRemovedTasks(_ tasks: [TodoTask]) {
+        let live = Set(tasks.map(\.id))
+        let wasDone = doneTaskIds
+        doneTaskIds = Set(tasks.filter(\.isCompleted).map(\.id))
+        guard live != liveTaskIds else { return }
+        liveTaskIds = live
+        var changedAny = false
+        for day in [plan] + history.values.filter({ $0.day != plan.day }) {
+            let used = (day.sessions ?? []).reduce(into: day.workedTaskIds) { $0.formUnion($1.taskIds) }
+            let finished = (day.finished ?? []).subtracting(live).union(used.subtracting(live).intersection(wasDone))
+            let sessions = (day.sessions ?? []).map { session -> AppSession in
+                let gone = session.taskIds.filter { !live.contains($0) && !finished.contains($0) }
+                let back = (session.released ?? []).filter(live.contains)
+                guard !gone.isEmpty || !back.isEmpty else { return session }
+                var new = session
+                new.taskIds = session.taskIds.filter { !gone.contains($0) } + back.filter { !session.taskIds.contains($0) }
+                let rest = (session.released ?? []).filter { !live.contains($0) } + gone
+                new.released = rest.isEmpty ? nil : rest
+                return new
+            }
+            guard sessions != day.sessions ?? [] || finished != day.finished ?? [] else { continue }
+            changedAny = true
+            edit(day: day.day) { plan in
+                plan.finished = finished.isEmpty ? nil : finished
+                plan.sessions = sessions.isEmpty ? nil : sessions
+                plan.recredit()
+            }
+        }
+        if changedAny { save() }
+    }
+
+    func sample(now: Date) {
+        // 描き直すと、選んでいる途中のメニューが閉じてしまう。測るだけにして、載せるのは閉じてから
+        if MenuTracking.shared.isOpen {
+            if let work = measure(now: now) { heldWork.append(work) }
+            lastSampleAt = now
+            return
+        }
+        let held = heldWork
+        heldWork = []
+        for work in held { record(work) }
         rollOverIfNeeded(now)
         let slot = DayPlan.slot(for: now)
         if slot != currentSlot { currentSlot = slot }
@@ -127,13 +208,154 @@ public final class DayPlanner: ObservableObject {
         }
 
         defer { lastSampleAt = now }
+        if let work = measure(now: now) { record(work) }
+        if !held.isEmpty || lastSampleAt != nil && timer?.isRunning == true { save() }
+    }
+
+    /// 前に見てから今までの作業
+    private func measure(now: Date) -> Work? {
         guard let timer, timer.isRunning, timer.currentPhase == .work, !timer.isInterruptionMode,
-              let taskId = timer.currentTask?.id, let last = lastSampleAt else { return }
+              let taskId = timer.currentTask?.id, let last = lastSampleAt else { return nil }
         // スリープ明けなどで間が空いても、その空白は作業として数えない
         let delta = Int(min(now.timeIntervalSince(last), Self.samplingInterval * 2).rounded())
-        guard delta > 0 else { return }
-        plan.worked[slot, default: [:]][taskId, default: 0] += delta
+        guard delta > 0 else { return nil }
+        let span = TimeSpan(start: now.addingTimeInterval(-Double(delta)), end: now)
+        return (DayPlan.dayKey(for: now), DayPlan.slot(for: now), taskId, delta, span)
+    }
+
+    private func record(_ work: Work) {
+        edit(day: work.day) { plan in
+            plan.worked[work.slot, default: [:]][work.taskId, default: 0] += work.seconds
+            var spans = plan.timed?[work.taskId] ?? []
+            // 数秒のすき間はつなげて、区間の数が増え続けないようにする
+            if let last = spans.last, work.span.start.timeIntervalSince(last.end) < 3 {
+                spans[spans.count - 1].end = work.span.end
+            } else {
+                spans.append(work.span)
+            }
+            plan.timed = (plan.timed ?? [:]).merging([work.taskId: spans]) { $1 }
+            if plan.sessions != nil { plan.recredit() }
+        }
+    }
+
+    // MARK: - App sessions
+
+    /// 記録のある日とその自動記録（新しい日から）
+    private var daysWithSessions: [DayPlan] {
+        ([plan] + history.values.filter { $0.day != plan.day }).filter { $0.sessions?.isEmpty == false }
+            .sorted { $0.day > $1.day }
+    }
+
+    /// 今日の記録を、作業（窓のタイトルかアプリ）と振り分け先でまとめたもの
+    struct WorkLog: Identifiable {
+        let sessions: [AppSession]  // 始まりの順。空にはならない
+        var first: AppSession { sessions[0] }
+        /// 振り分けを変えても同じ行のままでいるよう、最初の記録で見分ける
+        var id: String { first.id }
+        var seconds: Int { sessions.reduce(0) { $0 + $1.seconds } }
+    }
+
+    /// これより短いものは、計画パネルの帯には出さない（細かすぎて読めない）。一覧には出す
+    static let minimumShownSeconds = 5 * 60
+
+    /// 長い順
+    var workLog: [WorkLog] {
+        Dictionary(grouping: plan.sessions ?? [], by: { [$0.key] + $0.taskIds })
+            .map { WorkLog(sessions: $0.value.sorted { $0.span.start < $1.span.start }) }
+            .sorted { ($0.seconds, $1.id) > ($1.seconds, $0.id) }
+    }
+
+    func session(id: String) -> AppSession? {
+        for day in daysWithSessions {
+            if let found = day.sessions?.first(where: { $0.id == id }) { return found }
+        }
+        return nil
+    }
+
+    /// 自動記録を足す。もうあれば終わりの時刻だけ伸ばす（振り分けは画面で変えられているかもしれない）
+    func upsertSessions(_ sessions: [AppSession]) {
+        guard !sessions.isEmpty else { return }
+        rollOverIfNeeded(Date())
+        for session in sessions {
+            editSessions(day: DayPlan.dayKey(for: session.span.start)) { list in
+                if let index = list.firstIndex(where: { $0.id == session.id }) {
+                    list[index].span = session.span
+                } else {
+                    list.append(session)
+                }
+            }
+        }
+        deliverCredits(force: false)
         save()
+    }
+
+    /// 振り分けを変える
+    func setSessionTasks(_ changes: [String: [String]]) {
+        for day in daysWithSessions where day.sessions?.contains(where: { changes[$0.id] != nil }) == true {
+            editSessions(day: day.day) { list in
+                for index in list.indices {
+                    if let taskIds = changes[list[index].id] { list[index].taskIds = taskIds }
+                }
+            }
+        }
+        deliverCredits(force: true)
+        save()
+    }
+
+    /// 記録を消す
+    /// - Returns: 消したもの（取り消し用）
+    func removeSessions(where matches: (AppSession) -> Bool) -> [AppSession] {
+        var removed: [AppSession] = []
+        for day in daysWithSessions {
+            let gone = (day.sessions ?? []).filter(matches)
+            guard !gone.isEmpty else { continue }
+            removed += gone
+            editSessions(day: day.day) { $0.removeAll(where: matches) }
+        }
+        deliverCredits(force: true)
+        save()
+        return removed
+    }
+
+    private func editSessions(day: String, _ change: (inout [AppSession]) -> Void) {
+        edit(day: day) { plan in
+            var list = plan.sessions ?? []
+            change(&list)
+            plan.sessions = list.isEmpty ? nil : list
+            plan.recredit()
+            plan.assignTints(paletteSize: Self.paletteSize)
+        }
+    }
+
+    /// 振り分けた時間をタスクへ渡す。タスクが変わると一覧を描き直すので、ふだんは 1 分たまるごとにする
+    func deliverCredits(force: Bool) {
+        var deltas: [String: Int] = [:]
+        for day in [plan] + history.values.filter({ $0.day != plan.day && ($0.sessions != nil || $0.delivered != nil) }) {
+            let totals = day.creditTotals
+            for taskId in Set(totals.keys).union((day.delivered ?? [:]).keys) {
+                let delta = (totals[taskId] ?? 0) - (day.delivered?[taskId] ?? 0)
+                // 消えたタスクの分は、取り消しで戻ったときに二重に足さないよう、渡した記録ごとそのままにする
+                guard liveTaskIds?.contains(taskId) ?? true, delta != 0, force || abs(delta) >= 60 else { continue }
+                deltas[taskId, default: 0] += delta
+                edit(day: day.day) {
+                    $0.delivered = $0.delivered ?? [:]
+                    $0.delivered?[taskId] = totals[taskId]
+                }
+            }
+        }
+        for (taskId, delta) in deltas where delta != 0 { onCredit?(taskId, delta) }
+    }
+
+    func saveNow() { save() }
+
+    /// 今日でも過去の日でも、同じように書き換える（保存は呼ぶ側で）
+    private func edit(day: String, _ change: (inout DayPlan) -> Void) {
+        if day == plan.day {
+            change(&plan)
+        } else {
+            objectWillChange.send()  // history は通知しないので
+            change(&history[day, default: DayPlan(day: day)])
+        }
     }
 
     private func rollOverIfNeeded(_ now: Date) {
@@ -142,6 +364,8 @@ public final class DayPlanner: ObservableObject {
         history[plan.day] = plan
         plan = history[today] ?? DayPlan(day: today)
         dismissedSuggestionId = nil
+        viewingDay = nil
+        detachedBlocks = []
         panelTopSlot = nil  // 前の日に見ていた時刻ではなく、今のあたりから開く
         save()
         reloadMacBusy()
@@ -291,13 +515,15 @@ public final class DayPlanner: ObservableObject {
     /// タスクをマスに置く。既存ブロックの上なら、そのブロックのタスクを差し替える
     /// - Returns: 置けたら true（予定で埋まっているマスには置けない）
     @discardableResult
-    public func place(taskId: String, at slot: Int, length: Int = 2) -> Bool {
+    public func place(taskId: String, title: String? = nil, at slot: Int, length: Int = 2) -> Bool {
         guard (0..<DayPlan.slotsPerDay).contains(slot), !isBusy(slot) else { return false }
         if let index = plan.blocks.firstIndex(where: { $0.contains(slot) }) {
             plan.blocks[index].taskId = taskId
+            plan.blocks[index].title = title
+            plan.blocks[index].isDone = false
         } else {
             let fitted = min(length, freeSlots(after: slot, excluding: nil))
-            plan.blocks.append(TimeBlock(taskId: taskId, startSlot: slot, length: max(1, fitted)))
+            plan.blocks.append(TimeBlock(taskId: taskId, startSlot: slot, length: max(1, fitted), title: title, isDone: false))
         }
         save()
         return true
@@ -331,13 +557,111 @@ public final class DayPlanner: ObservableObject {
         save()
     }
 
-    /// 消えたタスクのブロックを取り除く。残すと、描かれないのにマスを塞ぎ続けて
-    /// ドロップや移動が見えない何かにぶつかる
-    public func pruneBlocks(keepingTaskIds taskIds: Set<String>) {
-        let kept = plan.blocks.filter { taskIds.contains($0.taskId) }
-        guard kept.count != plan.blocks.count else { return }
-        plan.blocks = kept
+    /// ブロックにタスク名と完了の控えを取り、消えたタスクのブロックを片付ける。
+    /// やり終えたタスクのブロックは、一覧から消しても今日の記録として残す。
+    /// やらずに消したタスクのブロックは外す（残すと、誰のものでもないブロックがマスを塞ぐ）
+    public func syncBlocks(with tasks: [TodoTask]) {
+        let live = Dictionary(tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var blocks: [TimeBlock] = []
+        for var block in plan.blocks {
+            if let task = live[block.taskId] {
+                block.title = task.title
+                block.isDone = task.isCompleted
+                blocks.append(block)
+            } else if block.isDone == true {
+                blocks.append(block)
+            } else {
+                detachedBlocks.append(block)
+            }
+        }
+        // 削除を取り消したタスクのブロックは、場所が空いていれば戻す
+        detachedBlocks.removeAll { block in
+            guard live[block.taskId] != nil else { return false }
+            let isFree = !blocks.contains { $0.startSlot < block.endSlot && block.startSlot < $0.endSlot }
+            if isFree { blocks.append(block) }
+            return true
+        }
+        guard blocks != plan.blocks else { return }
+        plan.blocks = blocks
         save()
+    }
+
+    // MARK: - Past days
+
+    /// 今パネルに出す計画（過去の日を見ているならその日）
+    public var shownPlan: DayPlan { viewingDay.flatMap { history[$0] } ?? plan }
+
+    func dayPlan(_ day: String) -> DayPlan? { day == plan.day ? plan : history[day] }
+
+    /// 記録の残っている一番古い日
+    var oldestDay: String { pastDays.first ?? plan.day }
+
+    /// 記録のある日（古い順、今日を含まない）
+    private var pastDays: [String] {
+        history.filter { $0.key < plan.day && !$0.value.isEmpty }.keys.sorted()
+    }
+
+    public var hasEarlierDay: Bool { pastDays.contains { $0 < (viewingDay ?? plan.day) } }
+
+    public func showEarlierDay() {
+        if let day = pastDays.last(where: { $0 < (viewingDay ?? plan.day) }) { viewingDay = day }
+    }
+
+    public func showLaterDay() {
+        guard let current = viewingDay else { return }
+        viewingDay = pastDays.first { $0 > current }  // 無ければ今日に戻る
+    }
+
+    public func showToday() { viewingDay = nil }
+
+    /// タスクごとの作業秒数（残っている全日ぶん）
+    public var workedSecondsByTask: [String: Int] {
+        var result: [String: Int] = [:]
+        for (_, day) in history {
+            for slot in day.worked.values { result.merge(slot, uniquingKeysWith: +) }
+            result.merge(day.creditTotals, uniquingKeysWith: +)
+        }
+        return result
+    }
+
+    /// 前に計画した日の、まだ終わっていないタスクと残りのマス数。今日すでに計画したものは除く
+    public func leftovers(tasks: [TodoTask]) -> [(taskId: String, length: Int)] {
+        guard let day = pastDays.last(where: { history[$0]?.blocks.isEmpty == false }),
+              let past = history[day] else { return [] }
+        let open = Set(tasks.filter { !$0.isCompleted }.map(\.id))
+        let planned = Set(plan.blocks.map(\.taskId))
+        var lengths: [String: Int] = [:]
+        var order: [String] = []
+        for block in past.blocks.sorted(by: { $0.startSlot < $1.startSlot })
+        where open.contains(block.taskId) && !planned.contains(block.taskId) {
+            if lengths[block.taskId] == nil { order.append(block.taskId) }
+            lengths[block.taskId, default: 0] += block.length
+        }
+        return order.map { id in
+            let workedSlots = past.workedSeconds(for: id) / (DayPlan.slotMinutes * 60)
+            return (id, max(1, (lengths[id] ?? 1) - workedSlots))
+        }
+    }
+
+    /// 前の日の残りを、今から先の空いているところへ順に置く
+    /// - Returns: 置けた数
+    @discardableResult
+    public func placeLeftovers(tasks: [TodoTask]) -> Int {
+        let startHour = UserDefaults.standard.object(forKey: Self.startHourKey) as? Int ?? Self.defaultStartHour
+        var cursor = max(currentSlot, startHour * 4)
+        var placed = 0
+        for item in leftovers(tasks: tasks) {
+            while cursor < DayPlan.slotsPerDay, isBusy(cursor) || plan.block(at: cursor) != nil { cursor += 1 }
+            guard cursor < DayPlan.slotsPerDay else { break }
+            let length = min(item.length, freeSlots(after: cursor, excluding: nil))
+            let title = tasks.first { $0.id == item.taskId }?.title
+            plan.blocks.append(
+                TimeBlock(taskId: item.taskId, startSlot: cursor, length: length, title: title, isDone: false))
+            cursor += length
+            placed += 1
+        }
+        if placed > 0 { save() }
+        return placed
     }
 
     /// slot から数えて、他のブロックか予定にぶつかるまで何マス空いているか
@@ -367,7 +691,9 @@ public final class DayPlanner: ObservableObject {
     // MARK: - Display range
 
     /// 表示する範囲（設定の時間帯を、計画・実績・現在時刻を含むよう広げる）
-    public var visibleSlots: Range<Int> {
+    public var visibleSlots: Range<Int> { visibleSlots(for: plan, isToday: true) }
+
+    public func visibleSlots(for plan: DayPlan, isToday: Bool) -> Range<Int> {
         let defaults = UserDefaults.standard
         let startHour = defaults.object(forKey: Self.startHourKey) as? Int ?? Self.defaultStartHour
         let endHour = defaults.object(forKey: Self.endHourKey) as? Int ?? Self.defaultEndHour
@@ -377,12 +703,15 @@ public final class DayPlanner: ObservableObject {
             lower = min(lower, block.startSlot)
             upper = max(upper, block.endSlot)
         }
-        for slot in plan.worked.keys {
+        for slot in Array(plan.worked.keys) + (plan.sessions ?? []).filter({ $0.seconds >= Self.minimumShownSeconds })
+            .flatMap({ $0.span.secondsBySlot().keys }) {
             lower = min(lower, slot)
             upper = max(upper, slot + 1)
         }
-        lower = min(lower, currentSlot)
-        upper = max(upper, currentSlot + 1)
+        if isToday {
+            lower = min(lower, currentSlot)
+            upper = max(upper, currentSlot + 1)
+        }
         // 時の区切りで揃える
         return (lower / 4 * 4)..<min(DayPlan.slotsPerDay, (upper + 3) / 4 * 4)
     }
@@ -400,9 +729,11 @@ public final class DayPlanner: ObservableObject {
         }
         history = decoded
         if let today = history[plan.day] { plan = today }
+        plan.assignTints(paletteSize: Self.paletteSize)
     }
 
     private func save() {
+        plan.assignTints(paletteSize: Self.paletteSize)
         history[plan.day] = plan
         // 古い日は落とす（日付キーは yyyy-MM-dd なので文字列比較で並ぶ）
         let keep = Set(history.keys.sorted().suffix(Self.historyDays))

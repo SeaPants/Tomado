@@ -10,6 +10,8 @@ public class TaskListViewModel: ObservableObject {
         didSet {
             guard currentTaskId != oldValue else { return }
             UserDefaults.standard.set(currentTaskId, forKey: Self.currentTaskKey)
+            // 操作の途中で変わった選択を「操作前の状態」に混ぜないよう、落ち着いてから控える
+            scheduleUndoCheckpoint()
         }
     }
 
@@ -27,6 +29,28 @@ public class TaskListViewModel: ObservableObject {
     /// タイマーから届く端数ポモドーロを蓄積し、1.0 を超えたら実績に繰り上げる
     private var fractionalPomodoros: [String: Double] = [:]
 
+    // MARK: Undo
+
+    private struct UndoState {
+        var tasks: [TodoTask]
+        var currentTaskId: String?
+        var manualOrder: [String]?
+    }
+
+    private enum UndoEntry {
+        case tasks(UndoState)
+        case action(() -> Void)  // タイマーのリセットなど、タスク以外の取り消し
+    }
+
+    private var undoStack: [UndoEntry] = []
+    private var redoStack: [UndoState] = []
+    private var checkpoint = UndoState(tasks: [], currentTaskId: nil, manualOrder: nil)
+    private var isUndoGroupOpen = false
+    private static let undoLimit = 50
+
+    public var canUndo: Bool { !undoStack.isEmpty }
+    public var canRedo: Bool { !redoStack.isEmpty }
+
     public init() {
         let fileManager = FileManager.default
         let appSupportURL = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -38,7 +62,83 @@ public class TaskListViewModel: ObservableObject {
         if let savedId = UserDefaults.standard.string(forKey: Self.currentTaskKey) {
             selectTask(id: savedId)
         }
+        closeUndoGroup()
         observePomodoroProgress()
+    }
+
+    private var undoState: UndoState {
+        UndoState(
+            tasks: taskList.tasks, currentTaskId: currentTaskId,
+            manualOrder: UserDefaults.standard.stringArray(forKey: Self.manualOrderKey))
+    }
+
+    private func scheduleUndoCheckpoint() {
+        DispatchQueue.main.async { [weak self] in self?.closeUndoGroup() }
+    }
+
+    /// 1 回の操作の終わり。ここから先の変更は別の取り消し単位になる
+    func closeUndoGroup() {
+        isUndoGroupOpen = false
+        checkpoint = undoState
+    }
+
+    private func pushUndo(_ entry: UndoEntry) {
+        undoStack.append(entry)
+        if undoStack.count > Self.undoLimit { undoStack.removeFirst() }
+        redoStack.removeAll()
+    }
+
+    /// タスク以外の操作を、同じ ⌘Z の並びに載せる
+    public func registerUndo(_ action: @escaping () -> Void) {
+        pushUndo(.action(action))
+    }
+
+    /// - Returns: 取り消すものがあったら true
+    @discardableResult
+    public func undo() -> Bool {
+        guard let entry = undoStack.popLast() else { return false }
+        switch entry {
+        case .tasks(let state):
+            redoStack.append(undoState)
+            apply(state)
+        case .action(let action):
+            action()
+        }
+        return true
+    }
+
+    @discardableResult
+    public func redo() -> Bool {
+        guard let state = redoStack.popLast() else { return false }
+        undoStack.append(.tasks(undoState))
+        apply(state)
+        return true
+    }
+
+    private func apply(_ state: UndoState) {
+        // 取り消すのは操作だけ。その間に積んだ作業時間は消さない
+        let live = Dictionary(taskList.tasks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let tasks = state.tasks.map { task -> TodoTask in
+            guard let current = live[task.id] else { return task }
+            var merged = task
+            merged.pomodoros = current.pomodoros
+            merged.workedSeconds = current.workedSeconds
+            return merged
+        }
+        if let order = state.manualOrder {
+            UserDefaults.standard.set(order, forKey: Self.manualOrderKey)
+        } else {
+            invalidateManualOrder()
+        }
+        taskList = TaskList(tasks: tasks, lastModified: Date())
+        currentTaskId = state.currentTaskId
+        save(undoable: false)
+        closeUndoGroup()
+    }
+
+    /// ソート前の並びを控えているか（＝ソート中か）
+    public var hasManualOrder: Bool {
+        UserDefaults.standard.array(forKey: Self.manualOrderKey) != nil
     }
 
     /// タイマーが記録した作業時間をタスクの実績ポモドーロに反映する
@@ -49,31 +149,61 @@ public class TaskListViewModel: ObservableObject {
         ) { [weak self] note in
             guard let taskId = note.userInfo?["taskId"] as? String,
                   let amount = note.userInfo?["elapsedPomodoros"] as? Double else { return }
+            let seconds = note.userInfo?["seconds"] as? Int ?? 0
             Task { @MainActor in
-                self?.addPomodoroProgress(amount, toTaskId: taskId)
+                self?.addPomodoroProgress(amount, seconds: seconds, toTaskId: taskId)
             }
         }
     }
 
-    /// 端数を含む進捗を加算し、1ポモドーロ分たまるごとに実績を +1 する
-    public func addPomodoroProgress(_ amount: Double, toTaskId taskId: String) {
-        guard amount > 0, taskList.tasks.contains(where: { $0.id == taskId }) else { return }
+    /// 作業時間を足す。1ポモドーロ分たまるごとに回数も +1 する
+    public func addPomodoroProgress(_ amount: Double, seconds: Int = 0, toTaskId taskId: String) {
+        guard amount > 0, let index = taskList.tasks.firstIndex(where: { $0.id == taskId }) else { return }
 
         let accumulated = (fractionalPomodoros[taskId] ?? 0) + amount
         // 浮動小数の誤差で 0.99999… が 0 に落ちないよう、ごく小さい許容を足す
         let whole = Int(accumulated + 1e-9)
         fractionalPomodoros[taskId] = accumulated - Double(whole)
 
-        guard whole > 0, let index = taskList.tasks.firstIndex(where: { $0.id == taskId }) else { return }
+        guard whole > 0 || seconds > 0 else { return }
         taskList.tasks[index].pomodoros += whole
+        // 回数しか残っていない古いタスクに足し始めると、時間だけ短く見える。そのまま回数で数え続ける
+        if taskList.tasks[index].workedSeconds != nil || taskList.tasks[index].pomodoros == whole {
+            taskList.tasks[index].workedSeconds = (taskList.tasks[index].workedSeconds ?? 0) + seconds
+        }
         taskList.lastModified = Date()
-        save()
+        save(undoable: false)
+    }
+
+    /// 自動記録から振り分けた時間を足す（外したときは負の値で引く）
+    public func adjustWork(seconds: Int, taskId: String) {
+        guard let index = taskList.tasks.firstIndex(where: { $0.id == taskId }) else { return }
+        // 回数しか無い古いタスクは回数で数え続ける（addPomodoroProgress と同じ）
+        if taskList.tasks[index].workedSeconds != nil || taskList.tasks[index].pomodoros == 0 {
+            taskList.tasks[index].workedSeconds = max(0, (taskList.tasks[index].workedSeconds ?? 0) + seconds)
+        }
+        taskList.lastModified = Date()
+        save(undoable: false)
+    }
+
+    /// 回数しか持たない古いタスクに、計画の実績（マスごとの作業秒数）から時間を入れる
+    public func adoptWorkedSeconds(_ history: [String: Int]) {
+        var changed = false
+        for index in taskList.tasks.indices where taskList.tasks[index].workedSeconds == nil {
+            guard let seconds = history[taskList.tasks[index].id], seconds > 0 else { continue }
+            taskList.tasks[index].workedSeconds = seconds
+            changed = true
+        }
+        if changed { save(undoable: false) }
+        closeUndoGroup()
     }
 
     // MARK: - Task Operations
 
     /// タスク追加
-    public func addTask(title: String, priority: Priority = .medium, parentId: String? = nil) {
+    /// - Returns: 追加したタスクの ID
+    @discardableResult
+    public func addTask(title: String, priority: Priority = .medium, parentId: String? = nil) -> String {
         // 親がある場合はインデントレベルを計算
         var indentLevel = 0
         if let parentId = parentId,
@@ -82,7 +212,7 @@ public class TaskListViewModel: ObservableObject {
         }
 
         let task = TodoTask(
-            title: title,
+            title: DueDate.normalize(title, createdAt: Date()),
             priority: priority,
             parentId: parentId,
             indentLevel: indentLevel
@@ -98,6 +228,7 @@ public class TaskListViewModel: ObservableObject {
 
         taskList.lastModified = Date()
         save()
+        return task.id
     }
 
     /// 新規タスクを同じ優先度の中のどこに置くか（設定で切り替え、既定は先頭）
@@ -586,35 +717,101 @@ public class TaskListViewModel: ObservableObject {
         return nil
     }
 
-    /// タスクを後回しにする（選択を次のタスクに移動）
-    public func postponeCurrentTask() {
-        guard let current = currentTask else { return }
+    /// タスクを後回しにする。兄弟の一番後ろへ動かし、次のタスクを選ぶ。
+    /// ルートは同じ優先度のまとまりの中でだけ動かし、優先度の並びは崩さない
+    /// - Returns: 並びを動かしたら true（動かす先が無く、次を選んだだけなら false）
+    @discardableResult
+    public func postponeCurrentTask() -> Bool {
+        guard let current = currentTask else { return false }
 
-        // 現在のタスクのインデックスを取得
-        guard let currentIndex = taskList.tasks.firstIndex(where: { $0.id == current.id }) else { return }
-
-        // 次の未完了タスクを探す
-        for i in (currentIndex + 1)..<taskList.tasks.count {
-            if !taskList.tasks[i].isCompleted {
-                currentTaskId = taskList.tasks[i].id
-                return
+        // 動かす対象。ひとりっ子は兄弟の中で後ろへ行けないので、親ごと後ろへ回す
+        var target = current
+        var parent = openParent(of: target)
+        while let up = parent, openSiblings(of: target, parentId: up.id).isEmpty {
+            target = up
+            parent = openParent(of: up)
+        }
+        let siblings = openSiblings(of: target, parentId: parent?.id)
+        guard !siblings.isEmpty else {
+            // 動かす先が無い（これしか無い）。残りがあればそちらを選ぶだけ
+            if let other = taskList.tasks.first(where: { !$0.isCompleted && $0.id != current.id }) {
+                currentTaskId = other.id
             }
+            return false
         }
 
-        // 次がなければ最初の未完了タスクに戻る
-        if let first = taskList.tasks.first(where: { !$0.isCompleted }) {
-            currentTaskId = first.id
+        // 次に選ぶのは、動かす前にすぐ後ろにいた兄弟。末尾にいたなら先頭の兄弟
+        let order = Dictionary(
+            taskList.tasks.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let position = order[target.id] ?? 0
+        let nextSibling = siblings.first { (order[$0.id] ?? 0) > position } ?? siblings[0]
+        let nextId = subtreeInExecutionOrder(nextSibling.id).first { !$0.isCompleted }?.id ?? nextSibling.id
+
+        currentTaskId = nextId
+        if let parent {
+            relocateSubtree(target.id, asLastChildOf: parent.id)
+        } else {
+            // 締切順に並べている間は、締切の並びを崩さず次へ移るだけにする
+            guard UserDefaults.standard.string(forKey: "sortState") != "due" else { return false }
+            // 同じ優先度が続くところまで。違う優先度の手前で止める
+            let following = siblings.filter { (order[$0.id] ?? 0) > position }
+            guard following.first?.priority == target.priority else { return false }
+            relocateSubtree(target.id, above: following.first { $0.priority != target.priority }?.id)
         }
+        taskList.lastModified = Date()
+        save()
+        return true
+    }
+
+    private func openParent(of task: TodoTask) -> TodoTask? {
+        task.parentId.flatMap { id in taskList.tasks.first { $0.id == id && !$0.isCompleted } }
+    }
+
+    /// 同じ親の下にある、ほかの未完了タスク（parentId が nil なら一番上の階層）
+    private func openSiblings(of task: TodoTask, parentId: String?) -> [TodoTask] {
+        taskList.tasks.filter {
+            !$0.isCompleted && $0.id != task.id && openParent(of: $0)?.id == parentId
+        }
+    }
+
+    /// 表示順で 1 つ上・下の未完了タスクを選ぶ
+    public func selectNeighbor(offset: Int) {
+        let rows = tasksInHierarchyOrder()
+        guard let id = currentTask?.id, let index = rows.firstIndex(where: { $0.id == id }) else { return }
+        let next = index + offset
+        guard rows.indices.contains(next) else { return }
+        currentTaskId = rows[next].id
+    }
+
+    /// メモを書き換える。空なら消す
+    public func setNotes(_ notes: String, forTaskId taskId: String) {
+        guard let index = taskList.tasks.firstIndex(where: { $0.id == taskId }) else { return }
+        let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let value = trimmed.isEmpty ? nil : trimmed
+        guard taskList.tasks[index].notes != value else { return }
+        taskList.tasks[index].notes = value
+        taskList.lastModified = Date()
+        save()
     }
 
     /// ソート（ルートタスクの優先度のみ、サブタスク構造は維持）
     /// 最初のソート前に手動順序を控えておき、あとで復元できるようにする
     public func sort(ascending: Bool = false) {
+        keepManualOrder()
+        taskList.sort(ascending: ascending)
+        save()
+    }
+
+    public func sortByDue() {
+        keepManualOrder()
+        taskList.sortByDue()
+        save()
+    }
+
+    private func keepManualOrder() {
         if UserDefaults.standard.array(forKey: Self.manualOrderKey) == nil {
             UserDefaults.standard.set(taskList.tasks.map { $0.id }, forKey: Self.manualOrderKey)
         }
-        taskList.sort(ascending: ascending)
-        save()
     }
 
     /// ソート前の手動順序へ戻す（控えが無ければ何もしない）
@@ -709,7 +906,7 @@ public class TaskListViewModel: ObservableObject {
 
         // パース結果を一時保存
         enum ParsedItem {
-            case task(title: String, priority: Priority, isCompleted: Bool, pomodoros: Int, indentLevel: Int)
+            case task(title: String, priority: Priority, isCompleted: Bool, pomodoros: Int, workedSeconds: Int?, indentLevel: Int)
             case note(text: String, indentLevel: Int)
         }
 
@@ -761,6 +958,13 @@ public class TaskListViewModel: ObservableObject {
                 content = String(content[..<match.range.lowerBound])
             }
 
+            // 作業時間 " (1:10)"。題名の「(10:30)」と区別するため、優先度の直後にあるときだけ読む
+            var workedSeconds: Int?
+            if let match = content.firstMatch(of: /(\s!{1,3})\s\((\d+):(\d\d)\)$/) {
+                workedSeconds = ((Int(match.2) ?? 0) * 60 + (Int(match.3) ?? 0)) * 60
+                content = String(content[..<match.1.endIndex])
+            }
+
             // 優先度をパース
             var priority: Priority = .medium
             if content.hasSuffix(" !!!") {
@@ -779,7 +983,7 @@ public class TaskListViewModel: ObservableObject {
 
             parsed.append(.task(
                 title: content, priority: priority, isCompleted: isCompleted,
-                pomodoros: pomodoros, indentLevel: indentLevel
+                pomodoros: pomodoros, workedSeconds: workedSeconds, indentLevel: indentLevel
             ))
         }
 
@@ -794,7 +998,7 @@ public class TaskListViewModel: ObservableObject {
 
         for item in parsed {
             switch item {
-            case let .task(title, priority, isCompleted, pomodoros, indentLevel):
+            case let .task(title, priority, isCompleted, pomodoros, workedSeconds, indentLevel):
                 while !parentStack.isEmpty && parentStack.last!.level >= indentLevel {
                     parentStack.removeLast()
                 }
@@ -806,6 +1010,7 @@ public class TaskListViewModel: ObservableObject {
                     priority: priority,
                     isCompleted: isCompleted,
                     pomodoros: pomodoros,
+                    workedSeconds: workedSeconds,
                     parentId: parentId,
                     indentLevel: actualIndentLevel
                 )
@@ -945,7 +1150,12 @@ public class TaskListViewModel: ObservableObject {
             let checkbox = task.isCompleted ? "[x]" : "[ ]"
             // 優先度はサブタスクにも書き出す（書かないと再インポートで medium に潰れる）
             let priority = " \(task.priority.symbol)"
-            let pomodoros = task.pomodoros > 0 ? " (\(task.pomodoros)×)" : ""
+            let pomodoros: String
+            if let seconds = task.workedSeconds, seconds >= 60 {
+                pomodoros = String(format: " (%d:%02d)", seconds / 3600, seconds / 60 % 60)
+            } else {
+                pomodoros = task.pomodoros > 0 ? " (\(task.pomodoros)×)" : ""
+            }
             lines.append("\(indent)- \(checkbox) \(task.title)\(priority)\(pomodoros)")
 
             // notes は次のインデントレベルで bullet として書き出し
@@ -1020,7 +1230,17 @@ public class TaskListViewModel: ObservableObject {
         load()
     }
 
-    private func save() {
+    /// - Parameter undoable: 本人の操作なら true。タイマーが積む作業時間などは false
+    private func save(undoable: Bool = true) {
+        if undoable, !isUndoGroupOpen, checkpoint.tasks != taskList.tasks {
+            pushUndo(.tasks(checkpoint))
+            isUndoGroupOpen = true
+        }
+        if undoable {
+            scheduleUndoCheckpoint()
+        } else if !isUndoGroupOpen {
+            checkpoint = undoState
+        }
         do {
             let data = try JSONEncoder().encode(taskList)
             // .atomic: 書き込み途中で落ちても tasks.json が切り詰められない
@@ -1086,11 +1306,11 @@ public class TaskListViewModel: ObservableObject {
         return candidates.first { $0.id == restoreAnchors[completedId] } ?? candidates.first
     }
 
-    /// Quick Capture: 軽量タスクを末尾に追加（ソート影響なし、低優先度）
+    /// Quick Capture: 一覧の末尾に低優先度で追加する（作業中のタスクも並びも動かさない）
     public func quickCapture(_ title: String) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        let task = TodoTask(title: trimmed, priority: .low)
+        let task = TodoTask(title: DueDate.normalize(trimmed, createdAt: Date()), priority: .low)
         // 未完了タスクの末尾、完了タスクの直前に挿入
         taskList.tasks.insert(task, at: endOfIncompleteIndex())
         taskList.lastModified = Date()
@@ -1100,10 +1320,22 @@ public class TaskListViewModel: ObservableObject {
     /// タスク名を変更して保存する。空文字は「消したい」ではなく入力ミスとみなし、元の名前を残す
     public func renameTask(id: String, title: String) {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let index = taskList.tasks.firstIndex(where: { $0.id == id }),
-              taskList.tasks[index].title != trimmed else { return }
-        taskList.tasks[index].title = trimmed
+        guard !trimmed.isEmpty, let index = taskList.tasks.firstIndex(where: { $0.id == id }) else { return }
+        let task = taskList.tasks[index]
+        let value = DueDate.normalize(trimmed, createdAt: task.createdAt, replacing: task.title)
+        guard task.title != value else { return }
+        taskList.tasks[index].title = value
+        taskList.lastModified = Date()
+        save()
+    }
+
+    /// 締切を付ける・外す（題名の先頭の日付を書き換える）
+    public func setDue(_ date: Date?, forTaskId id: String) {
+        guard let index = taskList.tasks.firstIndex(where: { $0.id == id }) else { return }
+        let task = taskList.tasks[index]
+        let title = DueDate.setting(date, in: task.title, createdAt: task.createdAt)
+        guard title != task.title else { return }
+        taskList.tasks[index].title = title
         taskList.lastModified = Date()
         save()
     }

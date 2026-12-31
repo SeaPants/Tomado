@@ -38,6 +38,29 @@ enum TomadoFormat {
         }
     }
 
+    /// 今の状態。止まっているときに「作業中」と出さない
+    @MainActor
+    static func phase(_ timer: PomodoroTimer) -> String {
+        if timer.isAwaitingReturn { return String(localized: "phase.awaiting") }
+        if let segment = timer.currentSegment {
+            let label = timetablePhase(segment)
+            return segment.kind == .work && !timer.isRunning
+                ? String(localized: "phase.timetablePaused \(label)") : label
+        }
+        let cycle = min(timer.sessionPomodoros + 1, timer.pomodorosUntilLongBreak)
+        let total = timer.pomodorosUntilLongBreak
+        if !timer.isRunning && timer.isPhaseStarted { return String(localized: "phase.paused \(cycle) \(total)") }
+        switch timer.currentPhase {
+        case .work:
+            return timer.isRunning
+                ? String(localized: "phase.work \(cycle) \(total)")
+                : String(localized: "phase.ready \(cycle) \(total)")
+        // 休憩は、直前に終えた回の番号で数える
+        case .break_: return String(localized: "phase.break \(timer.sessionPomodoros) \(total)")
+        case .longBreak: return String(localized: "phase.longBreak")
+        }
+    }
+
     /// 現フェーズの進捗 (0...1)
     @MainActor
     static func phaseProgress(_ timer: PomodoroTimer) -> Double {
@@ -50,9 +73,9 @@ enum TomadoFormat {
 struct FocusedMainView: View {
     @ObservedObject var timer: PomodoroTimer
     @ObservedObject var taskListVM: TaskListViewModel
-    @ObservedObject var planner: DayPlanner
+    // ここでは見張らない。実績は 10 秒ごとに増えるので、見張ると一覧やメニューまで描き直してしまう
+    let planner: DayPlanner
     @State private var newTaskText = ""
-    @State private var showSettings = false
     @State private var showClearCompletedConfirm = false
     @State private var showClearAllConfirm = false
     @State private var dropTargetId: String?  // サブタスク化用
@@ -60,8 +83,10 @@ struct FocusedMainView: View {
     @State private var activePriority: Priority = .medium  // 現在ハイライト中の優先度
     @State private var pressedButton: String?  // 押下中のボタンID
     @State private var toastMessage: String?  // トースト通知
-    @State private var showQuickCapture: Bool = false  // Quick Capture シート
-    @State private var quickCaptureText: String = ""
+    @State private var editingNotesTask: TodoTask?  // メモを編集中のタスク
+    @State private var editingDueTask: TodoTask?  // 締切を選んでいるタスク
+    @AppStorage("compactIdleTimer") private var compactIdleTimer = true  // 止まっている間はタイマーを小さくする
+    @State private var hoveredTaskId: String?  // 階層を外すボタンを出す行
     @State private var pendingCompleteTaskId: String?  // サブタスク確認待ちの親タスクID
     @State private var pendingCompleteSubtaskCount: Int = 0
     @State private var showCompleteWithSubtasksConfirm: Bool = false
@@ -112,6 +137,7 @@ struct FocusedMainView: View {
         case unsorted  // 灰色
         case descending  // 赤（高→低）
         case ascending  // 青（低→高）
+        case due  // 締切の近い順
     }
 
     enum ViewMode: String {
@@ -151,14 +177,12 @@ struct FocusedMainView: View {
             updateTimerTask()
             applyWindowLevel()
             updateBreakLock()
-            planner.pruneBlocks(keepingTaskIds: Set(taskListVM.taskList.tasks.map(\.id)))
         }
         .onChange(of: taskListVM.currentTask?.id) { _, _ in
             updateTimerTask()
         }
-        .onChange(of: taskListVM.taskList.tasks) { _, tasks in
+        .onChange(of: taskListVM.taskList.tasks) { _, _ in
             updateTimerTask()
-            planner.pruneBlocks(keepingTaskIds: Set(tasks.map(\.id)))
         }
         .onChange(of: timer.currentPhase) { _, _ in
             applyWindowLevel()
@@ -175,30 +199,36 @@ struct FocusedMainView: View {
             applyWindowLevel()
             updateBreakLock()
         }
-        .onChange(of: showSettings) { _, _ in
-            // シートを閉じたら保留していたロックを適用する
-            updateBreakLock()
+        .onReceive(CommandHub.shared.commands) { handle($0) }
+        .onReceive(CommandHub.shared.toasts) { showToast($0) }
+        .onChange(of: taskListVM.taskList.tasks.count) { _, _ in
+            // 名前を変えている途中のタスクが取り消しで消えたら、入力欄も閉じる
+            if case .rename(let id)? = inlineEdit, !taskListVM.taskList.tasks.contains(where: { $0.id == id }) {
+                cancelInlineEdit()
+            }
         }
-        .onChange(of: showQuickCapture) { _, _ in
-            updateBreakLock()
-        }
-        .sheet(isPresented: $showSettings) {
-            SettingsView(timer: timer)
-        }
-        .sheet(isPresented: $showQuickCapture) {
-            QuickCaptureView(
-                text: $quickCaptureText,
-                onSave: {
-                    taskListVM.quickCapture(quickCaptureText)
-                    quickCaptureText = ""
-                    showQuickCapture = false
-                    showToast(String(localized: "toast.captured"))
+        .onChange(of: inlineEdit) { _, edit in CommandHub.shared.isEditingRow = edit != nil }
+        .sheet(item: $editingNotesTask) { task in
+            NotesEditorView(
+                title: task.title, text: task.notes ?? "",
+                onSave: { notes in
+                    taskListVM.setNotes(notes, forTaskId: task.id)
+                    editingNotesTask = nil
                 },
-                onCancel: {
-                    quickCaptureText = ""
-                    showQuickCapture = false
-                }
-            )
+                onCancel: { editingNotesTask = nil })
+        }
+        .onChange(of: editingNotesTask == nil && editingDueTask == nil) { _, _ in updateBreakLock() }
+        .background {
+            // 1 つの画面に sheet を 2 つ重ねて付けないよう、別の土台に持たせる
+            Color.clear.sheet(item: $editingDueTask) { task in
+                DueDateSheet(
+                    task: task,
+                    onSave: { date in
+                        setDue(date, for: task)
+                        editingDueTask = nil
+                    },
+                    onCancel: { editingDueTask = nil })
+            }
         }
         .alert(String(localized: "alert.clearCompleted.title"), isPresented: $showClearCompletedConfirm) {
             Button(String(localized: "button.cancel"), role: .cancel) {}
@@ -206,7 +236,6 @@ struct FocusedMainView: View {
                 taskListVM.clearCompleted()
                 showToast(String(localized: "toast.clearedCompleted"))
             }
-            .keyboardShortcut(.defaultAction)
         } message: {
             Text(String(localized: "alert.clearCompleted.message"))
         }
@@ -216,7 +245,6 @@ struct FocusedMainView: View {
                 taskListVM.clearAll()
                 showToast(String(localized: "toast.clearedAll"))
             }
-            .keyboardShortcut(.defaultAction)
         } message: {
             Text(String(localized: "alert.clearAll.message"))
         }
@@ -302,6 +330,12 @@ struct FocusedMainView: View {
     /// 実測の内容高は 236pt（1 行タイトル）/ 238pt（2 行）/ 241pt（タスク 0 件）なので、
     /// 一番高いものに数 pt の余裕を足した値。中身はこの枠の中で上下中央に置かれる
     private static let timerBandHeight: CGFloat = 244
+    /// 止まっている間の高さ。こちらも固定（変わるのは始める・止めるときだけ）
+    private static let compactBandHeight: CGFloat = 92
+
+    private var isTimerCompact: Bool {
+        compactIdleTimer && !timer.isRunning && !timer.isAwaitingReturn && taskListVM.currentTask != nil
+    }
 
     private var standardLayout: some View {
         VStack(spacing: 0) {
@@ -316,20 +350,31 @@ struct FocusedMainView: View {
             // 伸びるのはタスク一覧だけにする
             Group {
                 if let currentTask = taskListVM.currentTask {
-                    currentTaskSection(currentTask)
+                    if isTimerCompact {
+                        compactTaskSection(currentTask)
+                    } else {
+                        currentTaskSection(currentTask)
+                    }
                 } else {
                     emptyStateView
                 }
             }
-            .frame(height: Self.timerBandHeight)
+            .frame(height: isTimerCompact ? Self.compactBandHeight : Self.timerBandHeight)
+            .clipped()
+            .animation(.easeInOut(duration: 0.2), value: isTimerCompact)
             .overlay {
+                // 帯が低いときも、演出は同じ大きさで見せる
                 CompletionBurstView(trigger: celebrationTrigger, isMilestone: celebrationIsMilestone)
+                    .frame(height: 220)
             }
+            .zIndex(1)
 
             // 今日の 15 分マス。高さは固定（提案の有無で一覧との境目を動かさない）
             DayStripView(planner: planner, taskListVM: taskListVM, onTogglePanel: togglePlanner)
 
             Divider()
+
+            AppSessionsBar(planner: planner, taskListVM: taskListVM)
 
             taskListSection
 
@@ -343,6 +388,56 @@ struct FocusedMainView: View {
 
     /// 現フェーズの進捗 (0...1) - 標準モードのリングが使う
     private var phaseProgress: Double { TomadoFormat.phaseProgress(timer) }
+
+    // MARK: - Commands
+
+    /// メニューとショートカットからの操作。ミニマル表示の間はミニマル側が受け取る
+    private func handle(_ command: AppCommand) {
+        guard TomadoAppDelegate.shared?.isMinimalMode != true else { return }
+        switch command {
+        case .toggleTimer: toggleTimer()
+        case .skip: skipPhase()
+        case .reset: resetCycle()
+        case .togglePreset: toggleTimerPreset()
+        case .toggleTimetable: toggleTimetableMode()
+        case .complete: completeCurrentTask()
+        case .postpone: postponeCurrentTask()
+        case .switchToPlanned: acceptPlanSuggestion()
+        case .cycleSort: toggleSort()
+        case .importTasks: performImport()
+        case .exportTasks: performExport()
+        case .clearCompleted:
+            if taskListVM.taskList.tasks.contains(where: \.isCompleted) { showClearCompletedConfirm = true }
+        case .clearAll:
+            if !taskListVM.taskList.tasks.isEmpty { showClearAllConfirm = true }
+        case .toggleViewMode: toggleViewMode()
+        case .togglePlanner: togglePlanner()
+        case .toggleTopmost: toggleTopmost()
+        case .selectPrevious: taskListVM.selectNeighbor(offset: -1)
+        case .selectNext: taskListVM.selectNeighbor(offset: 1)
+        }
+    }
+
+    private func skipPhase() {
+        // 時間割モードでは区切りは壁時計が決めるので飛ばせない
+        guard !timer.isTimetableActive else { return }
+        timer.skip()
+        showToast(String(localized: "toast.skipped"))
+    }
+
+    private func resetCycle() {
+        let before = timer.snapshot()
+        let canRestore = !timer.isTimetableActive && (before.isStarted || before.sessionPomodoros > 0)
+        timer.resetCycle()
+        if canRestore { taskListVM.registerUndo { [timer] in timer.restore(before) } }
+        showToast(canRestore ? String(localized: "toast.resetUndoable") : String(localized: "toast.reset"))
+    }
+
+    private func performExport() {
+        guard !taskListVM.taskList.tasks.isEmpty else { return }
+        taskListVM.exportToClipboard()
+        showToast(String(localized: "toast.exported"))
+    }
 
     // MARK: - Mode Toggles & Break Lock
 
@@ -377,13 +472,18 @@ struct FocusedMainView: View {
             breakLockController.hide()
             return
         }
+        // 通話の最中に画面を覆うと、相手や資料が見えなくなる
+        if MicrophoneMonitor.isQuietEnabled, MicrophoneMonitor.isInUse {
+            breakLockController.hide()
+            return
+        }
         // 長押しスキップで見送ると決めた区間の間は出さない
         if let until = breakLockSuppressedUntil, until > Date() {
             breakLockController.hide()
             return
         }
         // シート表示中にロックを被せるとシートごと閉じ込めてしまうので、閉じるまで待つ
-        guard !showSettings && !showQuickCapture else { return }
+        guard editingNotesTask == nil, editingDueTask == nil else { return }
         breakLockController.show(timer: timer, onSkip: {
             // 時間割モードでは休憩を飛ばせない（壁時計が正）ので、ロックだけ下ろす
             if timer.isTimetableActive {
@@ -436,7 +536,7 @@ struct FocusedMainView: View {
         guard !newTaskText.isEmpty else { return }
         taskListVM.addTask(title: newTaskText, priority: priority)
         newTaskText = ""
-        sortState = .unsorted  // 手動追加でソート状態リセット
+        keepSorted()
     }
 
     // MARK: - Current Task Section
@@ -469,7 +569,50 @@ struct FocusedMainView: View {
         .padding(.vertical, 20)
     }
 
+    /// 止まっている間の小さい帯。題名・残り時間・操作だけを並べ、一覧を広く見せる
+    private func compactTaskSection(_ task: TodoTask) -> some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Text(task.priority.symbol)
+                    .font(.system(size: 11, weight: .bold, design: .monospaced))
+                    .foregroundColor(colorFor(task.priority))
+                Text(task.title)
+                    .font(.system(size: 14, weight: .medium))
+                    .strikethrough(completingTaskIds.contains(task.id))
+                    .lineLimit(1)
+                    .help(task.title)
+                Spacer(minLength: 0)
+            }
+            .opacity(completingTaskIds.contains(task.id) ? 0.5 : 1)
+            HStack(spacing: 10) {
+                Ticking(clock: timer.countdown) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(formatTime(timer.remainingSeconds))
+                            .font(.system(size: 24, weight: .light, design: .monospaced))
+                            .foregroundColor(.primary.opacity(0.6))
+                            .contentShape(Rectangle())
+                            .onTapGesture { toggleTimer() }
+                            .accessibilityAddTraits(.isButton)
+                        Text(TomadoFormat.phase(timer))
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundColor(.secondary)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                }
+                Spacer(minLength: 0)
+                controlButtons(task, size: 18, playSize: 34, spacing: 10)
+                    .fixedSize()
+            }
+        }
+        .padding(.horizontal, 12)
+    }
+
     private var timerDisplay: some View {
+        Ticking(clock: timer.countdown) { timerDisplayContent }
+    }
+
+    private var timerDisplayContent: some View {
         VStack(spacing: 6) {
             Text(formatTime(timer.remainingSeconds))
                 .font(.system(size: 52, weight: .ultraLight, design: .monospaced))
@@ -481,10 +624,11 @@ struct FocusedMainView: View {
                 .minimumScaleFactor(0.6)
                 .contentShape(Rectangle())
                 .onTapGesture { toggleTimer() }
+                .accessibilityAddTraits(.isButton)
 
-            Text(phaseText)
+            Text(TomadoFormat.phase(timer))
                 .font(.system(size: 10, weight: .medium))
-                .foregroundColor(phaseColor)
+                .foregroundColor(timer.isRunning || timer.isAwaitingReturn ? phaseColor : .secondary)
                 .textCase(.uppercase)
                 .tracking(1.2)
 
@@ -506,61 +650,61 @@ struct FocusedMainView: View {
         }
     }
 
-    private func controlButtons(_ task: TodoTask) -> some View {
-        HStack(spacing: 16) {
+    private func controlButtons(
+        _ task: TodoTask, size: CGFloat = 22, playSize: CGFloat = 44, spacing: CGFloat = 16
+    ) -> some View {
+        HStack(spacing: spacing) {
             // 後回しボタン
             controlButton(
                 id: "postpone",
                 icon: "arrow.uturn.down.circle",
+                label: String(localized: "tooltip.postpone"),
                 color: .orange,
+                size: size,
                 action: postponeCurrentTask
             )
-            .keyboardShortcut("l", modifiers: .command)
 
             // 完了ボタン
             controlButton(
                 id: "complete",
                 icon: "checkmark.circle",
+                label: String(localized: "tooltip.complete"),
                 color: .green,
+                size: size,
                 action: completeCurrentTask
             )
-            .keyboardShortcut("d", modifiers: .command)
 
             // 再生/停止ボタン
             controlButton(
                 id: "play",
                 icon: timer.isRunning ? "pause.circle.fill" : "play.circle.fill",
+                label: String(localized: "tooltip.playPause"),
                 color: phaseColor,
-                size: 44,
+                size: playSize,
                 action: toggleTimer
             )
-            .keyboardShortcut("p", modifiers: .command)
 
             // スキップボタン
             controlButton(
                 id: "skip",
                 icon: "forward.circle",
+                label: String(localized: "tooltip.skip"),
                 color: .secondary,
-                action: {
-                    timer.skip()
-                    showToast(String(localized: "toast.skipped"))
-                }
+                size: size,
+                action: skipPhase
             )
             // 時間割モードでは区切りは壁時計が決めるので飛ばせない
             .disabled(timer.isTimetableActive)
-            .keyboardShortcut("s", modifiers: .command)
 
             // リセットボタン
             controlButton(
                 id: "reset",
                 icon: "arrow.counterclockwise.circle",
+                label: String(localized: "tooltip.reset"),
                 color: .secondary,
-                action: {
-                    timer.resetCycle()
-                    showToast(String(localized: "toast.reset"))
-                }
+                size: size,
+                action: resetCycle
             )
-            .keyboardShortcut("r", modifiers: .command)
         }
         .frame(maxWidth: .infinity)
     }
@@ -568,6 +712,7 @@ struct FocusedMainView: View {
     private func controlButton(
         id: String,
         icon: String,
+        label: String,
         color: Color,
         size: CGFloat = 22,
         action: @escaping () -> Void
@@ -584,6 +729,8 @@ struct FocusedMainView: View {
         .foregroundColor(color)
         .scaleEffect(isPressed ? 1.2 : 1.0)
         .animation(.easeOut(duration: 0.1), value: isPressed)
+        .help(label)
+        .accessibilityLabel(label)
     }
 
     private func flashButton(_ id: String) {
@@ -602,67 +749,41 @@ struct FocusedMainView: View {
         }
     }
 
-    private func sortButton() -> some View {
-        let isPressed = pressedButton == "sort"
-        let (icon, color): (String, Color) = switch sortState {
-        case .unsorted: ("arrow.up.arrow.down", .secondary)
-        case .descending: ("arrow.down", .red)
-        case .ascending: ("arrow.up", .blue)
+    /// ソート中にタスクが増えたり階層が変わったりしても、選んだ並びを保つ
+    private func keepSorted() {
+        switch sortState {
+        case .unsorted: break
+        case .descending, .ascending: taskListVM.sort(ascending: sortState == .ascending)
+        case .due: taskListVM.sortByDue()
         }
-
-        return Button(action: {
-            flashButton("sort")
-            toggleSort()
-        }) {
-            Image(systemName: icon)
-                .font(.caption)
-        }
-        .buttonStyle(.plain)
-        .foregroundColor(color)
-        .scaleEffect(isPressed ? 1.3 : 1.0)
-        .animation(.easeOut(duration: 0.1), value: isPressed)
     }
 
     private func toggleSort() {
         switch sortState {
-        case .unsorted:
-            taskListVM.sort(ascending: false)
-            sortState = .descending
-            showToast(String(localized: "toast.sortDescending"))
+        case .unsorted: applySort(.descending)
+        case .descending: applySort(.ascending)
+        case .ascending: applySort(.due)
+        case .due: applySort(.unsorted)
+        }
+    }
+
+    private func applySort(_ state: SortState) {
+        switch state {
         case .descending:
-            taskListVM.sort(ascending: true)
-            sortState = .ascending
-            showToast(String(localized: "toast.sortAscending"))
+            taskListVM.sort(ascending: false)
+            showToast(String(localized: "toast.sortDescending"))
         case .ascending:
-            // unsortedに戻る（ソート前に控えた手動順序を復元する）
+            taskListVM.sort(ascending: true)
+            showToast(String(localized: "toast.sortAscending"))
+        case .due:
+            taskListVM.sortByDue()
+            showToast(String(localized: "toast.sortDue"))
+        case .unsorted:
+            // ソート前に控えた手動の並びに戻す
             taskListVM.restoreManualOrder()
-            sortState = .unsorted
             showToast(String(localized: "toast.sortUnsorted"))
         }
-    }
-
-    private func resetSortState() {
-        sortState = .unsorted
-    }
-
-    private func viewModeButton() -> some View {
-        let isPressed = pressedButton == "viewMode"
-        let (icon, color): (String, Color) = switch viewMode {
-        case .separated: ("rectangle.split.2x1", .secondary)
-        case .hierarchy: ("list.bullet.indent", .accentColor)
-        }
-
-        return Button(action: {
-            flashButton("viewMode")
-            toggleViewMode()
-        }) {
-            Image(systemName: icon)
-                .font(.caption)
-        }
-        .buttonStyle(.plain)
-        .foregroundColor(color)
-        .scaleEffect(isPressed ? 1.3 : 1.0)
-        .animation(.easeOut(duration: 0.1), value: isPressed)
+        sortState = state
     }
 
     private func toggleViewMode() {
@@ -695,47 +816,28 @@ struct FocusedMainView: View {
         .scaleEffect(isPressed ? 1.3 : 1.0)
         .animation(.easeOut(duration: 0.1), value: isPressed)
         .help(String(localized: "tooltip.timerPreset"))
+        .accessibilityLabel(
+            timerPreset == .shortFocus
+                ? String(localized: "settings.shortFocus") : String(localized: "settings.deepFocus"))
     }
 
     private func toggleTimerPreset() {
-        switch timerPreset {
-        case .shortFocus:
-            timerPreset = .deepFocus
-            timer.updateSettings(
-                workMinutes: deepFocusWork,
-                breakMinutes: deepFocusBreak,
-                longBreakMinutes: deepFocusLongBreak,
-                pomodorosUntilLongBreak: timer.pomodorosUntilLongBreak
-            )
-            showToast(String(localized: "toast.deepFocus"))
-        case .deepFocus:
-            timerPreset = .shortFocus
-            timer.updateSettings(
-                workMinutes: shortFocusWork,
-                breakMinutes: shortFocusBreak,
-                longBreakMinutes: shortFocusLongBreak,
-                pomodorosUntilLongBreak: timer.pomodorosUntilLongBreak
-            )
-            showToast(String(localized: "toast.shortFocus"))
-        }
-    }
-
-    private func timetableButton() -> some View {
-        let isPressed = pressedButton == "timetable"
-        let isOn = timer.timetableEnabled
-
-        return Button(action: {
-            flashButton("timetable")
-            toggleTimetableMode()
-        }) {
-            Image(systemName: isOn ? "calendar.badge.clock" : "calendar")
-                .font(.caption)
-        }
-        .buttonStyle(.plain)
-        .foregroundColor(isOn ? .teal : .secondary)
-        .scaleEffect(isPressed ? 1.3 : 1.0)
-        .animation(.easeOut(duration: 0.1), value: isPressed)
-        .help(String(localized: "tooltip.timetable"))
+        let isShort = timerPreset != .shortFocus
+        timerPreset = isShort ? .shortFocus : .deepFocus
+        let work = isShort ? shortFocusWork : deepFocusWork
+        let applied = timer.applyDurations(
+            workMinutes: work,
+            breakMinutes: isShort ? shortFocusBreak : deepFocusBreak,
+            longBreakMinutes: isShort ? shortFocusLongBreak : deepFocusLongBreak,
+            pomodorosUntilLongBreak: timer.pomodorosUntilLongBreak
+        )
+        let name = isShort ? String(localized: "settings.shortFocus") : String(localized: "settings.deepFocus")
+        // 走りかけの回は最後まで元の長さで走る（途中の集中を消さない）
+        showToast(
+            timer.isTimetableActive ? name
+                : applied
+                    ? String(localized: "toast.preset \(name) \(work)")
+                    : String(localized: "toast.presetNext \(name) \(work)"))
     }
 
     private func toggleTimetableMode() {
@@ -748,22 +850,6 @@ struct FocusedMainView: View {
                 ? String(localized: "toast.timetableOn")
                 : String(localized: "toast.timetableOff")
         )
-    }
-
-    private func topmostButton() -> some View {
-        let isPressed = pressedButton == "topmost"
-
-        return Button(action: {
-            flashButton("topmost")
-            toggleTopmost()
-        }) {
-            Image(systemName: isTopmost ? "pin.fill" : "pin")
-                .font(.caption)
-        }
-        .buttonStyle(.plain)
-        .foregroundColor(isTopmost ? .accentColor : .secondary)
-        .scaleEffect(isPressed ? 1.3 : 1.0)
-        .animation(.easeOut(duration: 0.1), value: isPressed)
     }
 
     private func toggleTopmost() {
@@ -784,6 +870,8 @@ struct FocusedMainView: View {
                 .font(.caption)
         }
         .buttonStyle(.plain)
+        .help(String(localized: "tooltip.minimal"))
+        .accessibilityLabel(String(localized: "tooltip.minimal"))
         .foregroundColor(.secondary)
         .scaleEffect(isPressed ? 1.3 : 1.0)
         .animation(.easeOut(duration: 0.1), value: isPressed)
@@ -797,6 +885,7 @@ struct FocusedMainView: View {
         }
         .buttonStyle(.plain)
         .help(String(localized: "planner.toggle"))
+        .accessibilityLabel(String(localized: "planner.toggle"))
     }
 
     /// パネルは「右に引き出す」ように見せたいので、開くときと閉じるときで順番を変える。
@@ -841,6 +930,7 @@ struct FocusedMainView: View {
     private func footerButton(
         id: String,
         icon: String,
+        label: String,
         action: @escaping () -> Void
     ) -> some View {
         let isPressed = pressedButton == id
@@ -855,6 +945,8 @@ struct FocusedMainView: View {
         .foregroundColor(.secondary)
         .scaleEffect(isPressed ? 1.3 : 1.0)
         .animation(.easeOut(duration: 0.1), value: isPressed)
+        .help(label)
+        .accessibilityLabel(label)
     }
 
     private var emptyStateView: some View {
@@ -881,35 +973,29 @@ struct FocusedMainView: View {
             controlButton(
                 id: "play",
                 icon: timer.isRunning ? "pause.circle.fill" : "play.circle.fill",
+                label: String(localized: "tooltip.playPause"),
                 color: phaseColor,
                 size: 36,
                 action: toggleTimer
             )
-            .keyboardShortcut("p", modifiers: .command)
 
             controlButton(
                 id: "skip",
                 icon: "forward.circle",
+                label: String(localized: "tooltip.skip"),
                 color: .secondary,
-                action: {
-                    timer.skip()
-                    showToast(String(localized: "toast.skipped"))
-                }
+                action: skipPhase
             )
             // 時間割モードでは区切りは壁時計が決めるので飛ばせない
             .disabled(timer.isTimetableActive)
-            .keyboardShortcut("s", modifiers: .command)
 
             controlButton(
                 id: "reset",
                 icon: "arrow.counterclockwise.circle",
+                label: String(localized: "tooltip.reset"),
                 color: .secondary,
-                action: {
-                    timer.resetCycle()
-                    showToast(String(localized: "toast.reset"))
-                }
+                action: resetCycle
             )
-            .keyboardShortcut("r", modifiers: .command)
         }
         .frame(maxWidth: .infinity)
     }
@@ -927,6 +1013,18 @@ struct FocusedMainView: View {
         }
     }
 
+    /// ↑↓ や自動遷移で選んだタスクが見えるところまでスクロールする一覧
+    private func followingScrollView<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        let rows = content()
+        return ScrollViewReader { proxy in
+            ScrollView { rows }
+                .onChange(of: taskListVM.currentTask?.id) { _, id in
+                    guard let id else { return }
+                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id) }
+                }
+        }
+    }
+
     /// 分離ビュー：未完了タスク → 完了タスク
     private var separatedTaskListView: some View {
         Group {
@@ -935,9 +1033,10 @@ struct FocusedMainView: View {
             let currentTaskId = taskListVM.currentTask?.id
             let ancestorIds = currentTaskId.map { taskListVM.getAncestorIds(for: $0) } ?? []
             let subtaskAnchorId = newSubtaskAnchorId(in: hierarchyTasks)
+            let guides = treeGuides(for: hierarchyTasks, anchorId: subtaskAnchorId)
 
             if !hierarchyTasks.isEmpty || !completedTasks.isEmpty {
-                ScrollView {
+                followingScrollView {
                     // LazyVStack は行の高さ推定と実測がぶつかると再レイアウトが収束せず、
                     // 100% CPU で固まる。数十件のリストで遅延生成の利点はないので VStack にする
                     VStack(spacing: 0) {
@@ -947,6 +1046,7 @@ struct FocusedMainView: View {
                             let ancestorIndex = ancestorIds.firstIndex(of: task.id)
 
                             VStack(spacing: 0) {
+                              VStack(spacing: 0) {
                                 // 挿入ライン（ドロップターゲット）
                                 insertLine(before: task)
 
@@ -954,10 +1054,13 @@ struct FocusedMainView: View {
                                 taskRow(task, isCurrent: isCurrent, ancestorIndex: ancestorIndex)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 6)
-                                    .background(taskRowBackground(task, isCurrent: isCurrent, ancestorIndex: ancestorIndex))
+                                    .background(taskRowBackground(task, isCurrent: isCurrent))
+                                    .overlay(alignment: .leading) { ancestorMark(ancestorIndex) }
+                              }
+                              .overlay { treeGuide(guides[task.id], isCompleted: false) }
 
                                 // サブタスク追加の入力欄（対象サブツリーの末尾に出す）
-                                newSubtaskRow(after: task.id, anchorId: subtaskAnchorId)
+                                newSubtaskRow(after: task.id, anchorId: subtaskAnchorId, guide: guides[Self.newSubtaskGuideId])
                             }
                         }
 
@@ -993,9 +1096,10 @@ struct FocusedMainView: View {
             let currentTaskId = taskListVM.currentTask?.id
             let ancestorIds = currentTaskId.map { taskListVM.getAncestorIds(for: $0) } ?? []
             let subtaskAnchorId = newSubtaskAnchorId(in: allTasksInHierarchy)
+            let guides = treeGuides(for: allTasksInHierarchy, anchorId: subtaskAnchorId)
 
             if !allTasksInHierarchy.isEmpty {
-                ScrollView {
+                followingScrollView {
                     // LazyVStack は行の高さ推定と実測がぶつかると再レイアウトが収束せず、
                     // 100% CPU で固まる。数十件のリストで遅延生成の利点はないので VStack にする
                     VStack(spacing: 0) {
@@ -1004,6 +1108,7 @@ struct FocusedMainView: View {
                             let ancestorIndex = ancestorIds.firstIndex(of: task.id)
 
                             VStack(spacing: 0) {
+                              VStack(spacing: 0) {
                                 if !task.isCompleted {
                                     insertLine(before: task)
                                 }
@@ -1019,11 +1124,14 @@ struct FocusedMainView: View {
                                     taskRow(task, isCurrent: isCurrent, ancestorIndex: ancestorIndex)
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 6)
-                                        .background(taskRowBackground(task, isCurrent: isCurrent, ancestorIndex: ancestorIndex))
+                                        .background(taskRowBackground(task, isCurrent: isCurrent))
+                                        .overlay(alignment: .leading) { ancestorMark(ancestorIndex) }
                                 }
+                              }
+                              .overlay { treeGuide(guides[task.id], isCompleted: task.isCompleted) }
 
                                 // サブタスク追加の入力欄（対象サブツリーの末尾に出す）
-                                newSubtaskRow(after: task.id, anchorId: subtaskAnchorId)
+                                newSubtaskRow(after: task.id, anchorId: subtaskAnchorId, guide: guides[Self.newSubtaskGuideId])
                             }
                         }
 
@@ -1053,34 +1161,30 @@ struct FocusedMainView: View {
     }
 
     private func hierarchyCompletedTaskRowContent(_ task: TodoTask) -> some View {
-        HStack(spacing: 4) {
-            // インデント
-            if task.indentLevel > 0 {
-                Rectangle()
-                    .fill(Color.clear)
-                    .frame(width: CGFloat(task.indentLevel * 16))
-            }
-
+        HStack(spacing: 6) {
             Image(systemName: "checkmark")
                 .font(.caption)
+                .frame(width: Self.markerWidth)
                 .foregroundColor(.green.opacity(0.6))
+
+            // ✓ は ▶ と同じ左端に置き、字下げは題名だけに掛ける（階層の線と重ねない）
+            if task.indentLevel > 0 {
+                Color.clear.frame(width: CGFloat(task.indentLevel) * Self.indentStep, height: 1)
+            }
 
             Text(task.title)
                 .font(.body)
                 .strikethrough()
-                .foregroundColor(.secondary.opacity(0.5))
+                .foregroundColor(.secondary.opacity(0.7))
                 .lineLimit(1)
 
             Spacer()
 
-            if task.pomodoros > 0 {
-                Text("\(task.pomodoros)×")
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundColor(.secondary.opacity(0.55))
-            }
+            effortText(task)
         }
         .contextMenu {
             Button(String(localized: "button.rename")) { beginRename(task) }
+            notesMenuItem(for: task)
             Divider()
             Button(String(localized: "button.uncomplete")) { requestUncomplete(task) }
             duplicateMenuItem(for: task)
@@ -1108,7 +1212,8 @@ struct FocusedMainView: View {
             .dropDestination(for: String.self) { droppedIds, _ in
                 guard let droppedId = droppedIds.first, droppedId != task.id else { return false }
                 taskListVM.moveTask(droppedId, before: task.id, newParentId: task.parentId)
-                sortState = .unsorted
+                // サブタスクの並べ替えは優先度の並びに関わらない。ルートを自分で動かしたときだけ手動に戻す
+                if task.isRoot { sortState = .unsorted }
                 return true
             } isTargeted: { targeted in
                 insertBeforeId = targeted ? task.id : nil
@@ -1147,19 +1252,36 @@ struct FocusedMainView: View {
     private static let dropHitWidth: CGFloat = 10_000
 
     /// タスク行の背景色を決定
-    private func taskRowBackground(_ task: TodoTask, isCurrent: Bool, ancestorIndex: Int?) -> Color {
+    private func taskRowBackground(_ task: TodoTask, isCurrent: Bool) -> Color {
         if dropTargetId == task.id {
             return Color.accentColor.opacity(0.2)
         }
         if isCurrent {
             return phaseColor.opacity(0.15)
         }
-        if let index = ancestorIndex {
-            // 祖先の濃さ：近い親ほど濃い（index 0 = 直近の親）
-            let opacity = 0.12 - Double(index) * 0.03
-            return phaseColor.opacity(max(opacity, 0.03))
-        }
         return Color.clear
+    }
+
+    /// 選択中のタスクの親をたどる細い線。面で塗ると、選択中の行と見分けがつかない
+    @ViewBuilder
+    private func ancestorMark(_ index: Int?) -> some View {
+        if index != nil {
+            Rectangle().fill(phaseColor.opacity(0.6)).frame(width: 2)
+        }
+    }
+
+    /// 行の左端の幅。▶ や ✓ が入る。空でも確保しておき、選択でタスク名が横に動かないようにする
+    private static let markerWidth: CGFloat = 12
+    private static let indentStep: CGFloat = 14
+
+    /// 左端の余白から題名までの距離（メモや入力欄を題名に揃える）
+    private static func titleInset(level: Int) -> CGFloat {
+        markerWidth + 6 + (level > 0 ? CGFloat(level) * indentStep + 6 : 0)
+    }
+
+    /// 完了した行の字下げ。題名の位置を未完了の行に揃える
+    private static func completedInset(level: Int) -> CGFloat {
+        titleInset(level: level) - titleInset(level: 0)
     }
 
     private func taskRow(_ task: TodoTask, isCurrent: Bool = false, ancestorIndex: Int? = nil) -> some View {
@@ -1176,26 +1298,20 @@ struct FocusedMainView: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 // プレイマーク（現在のタスク）
-                if isCurrent {
-                    Image(systemName: "play.fill")
-                        .font(.system(size: 10))
-                        .foregroundColor(phaseColor)
-                }
+                Image(systemName: "play.fill")
+                    .font(.system(size: 10))
+                    .foregroundColor(phaseColor)
+                    .opacity(isCurrent ? 1 : 0)
+                    .frame(width: Self.markerWidth)
+                    .accessibilityHidden(!isCurrent)
 
-                // インデント
+                // インデント（線は行の外側で treeGuide が引く）
                 if task.indentLevel > 0 {
-                    HStack(spacing: 0) {
-                        ForEach(0..<task.indentLevel, id: \.self) { level in
-                            Rectangle()
-                                .fill(Color.secondary.opacity(0.2))
-                                .frame(width: 2, height: 16)
-                                .padding(.horizontal, 6)
-                        }
-                    }
+                    Color.clear.frame(width: CGFloat(task.indentLevel) * Self.indentStep, height: 16)
                 }
 
                 // タスク名 + ノートマーカー
-                Text(task.title)
+                Text(task.titleWithoutDue)
                     .font(task.isRoot ? .body : .callout)
                     .foregroundColor(task.isRoot || isCurrent ? .primary : .secondary)
                     .fontWeight(isCurrent ? .medium : .regular)
@@ -1211,23 +1327,23 @@ struct FocusedMainView: View {
 
                 Spacer()
 
-                if task.pomodoros > 0 {
-                    Text("\(task.pomodoros)×")
-                        .font(.system(size: 10, weight: .medium, design: .monospaced))
-                        .foregroundColor(.secondary.opacity(0.55))
-                }
+                effortText(task)
+                if let due = task.due { DueLabel(due: due) }
 
                 // サブタスク解除ボタン
                 if !task.isRoot {
                     Button(action: {
                         taskListVM.makeRootTask(taskId: task.id)
-                        sortState = .unsorted
+                        keepSorted()
                     }) {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        Image(systemName: "decrease.indent")
                             .font(.system(size: 10))
                             .foregroundColor(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .opacity(hoveredTaskId == task.id ? 1 : 0)
+                    .help(String(localized: "button.makeIndependent"))
+                    .accessibilityLabel(String(localized: "button.makeIndependent"))
                 }
 
                 // ルートタスク：優先度セレクタ（右端）
@@ -1239,18 +1355,23 @@ struct FocusedMainView: View {
             // ノート: タスク名の下に薄く 1 行表示（ホバーで全文ツールチップ）
             if let notes = task.notes, !notes.isEmpty {
                 let firstLine = notes.components(separatedBy: "\n").first ?? notes
-                let prefix = task.indentLevel > 0
-                    ? String(repeating: "  ", count: task.indentLevel) + (isCurrent ? "  " : "")
-                    : (isCurrent ? "  " : "")
-                Text(prefix + firstLine)
+                Text(firstLine)
                     .font(.system(size: 10))
-                    .foregroundColor(.secondary.opacity(0.6))
+                    .foregroundColor(.secondary)
                     .lineLimit(1)
                     .help(notes)
-                    .padding(.leading, 0)
+                    .padding(.leading, Self.titleInset(level: task.indentLevel))
             }
         }
         .contentShape(Rectangle())
+        .onHover { inside in
+            if inside {
+                hoveredTaskId = task.id
+            } else if hoveredTaskId == task.id {
+                hoveredTaskId = nil
+            }
+        }
+        .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
         .onTapGesture {
             // タップでそのタスクを選択（再生開始）
             taskListVM.selectTask(id: task.id)
@@ -1266,20 +1387,22 @@ struct FocusedMainView: View {
                   droppedId != task.id else { return false }
             // タスク上にドロップ → サブタスク化
             taskListVM.makeSubtask(taskId: droppedId, parentId: task.id)
-            sortState = .unsorted
+            keepSorted()
             return true
         } isTargeted: { isTargeted in
             dropTargetId = isTargeted ? task.id : nil
         }
         .contextMenu {
             Button(String(localized: "button.rename")) { beginRename(task) }
+            dueMenu(for: task)
+            notesMenuItem(for: task)
             Button(String(localized: "button.addSubtask")) { beginNewSubtask(under: task) }
             duplicateMenuItem(for: task)
             Divider()
             if !task.isRoot {
                 Button(String(localized: "button.makeIndependent")) {
                     taskListVM.makeRootTask(taskId: task.id)
-                    sortState = .unsorted
+                    keepSorted()
                 }
                 Divider()
             }
@@ -1293,11 +1416,7 @@ struct FocusedMainView: View {
     private func inlineEditRow(indentLevel: Int, placeholder: String = "") -> some View {
         HStack(spacing: 6) {
             // 階層の位置を見失わないよう、インデントだけ元の行に揃える
-            if indentLevel > 0 {
-                Rectangle()
-                    .fill(Color.clear)
-                    .frame(width: CGFloat(indentLevel * 14))
-            }
+            Color.clear.frame(width: Self.titleInset(level: indentLevel) - 12, height: 1)
 
             TextField(placeholder, text: $inlineText)
                 .textFieldStyle(.plain)
@@ -1328,7 +1447,7 @@ struct FocusedMainView: View {
 
     /// サブタスク追加中の入力欄を、対象タスクのサブツリー末尾（＝新しい子が並ぶ位置）に置く
     @ViewBuilder
-    private func newSubtaskRow(after rowId: String, anchorId: String?) -> some View {
+    private func newSubtaskRow(after rowId: String, anchorId: String?, guide: [Bool]?) -> some View {
         if case .newSubtask(let parentId)? = inlineEdit,
            rowId == anchorId,
            let parent = taskListVM.taskList.tasks.first(where: { $0.id == parentId }) {
@@ -1338,6 +1457,33 @@ struct FocusedMainView: View {
             )
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
+            .overlay { treeGuide(guide, isCompleted: false) }
+        }
+    }
+
+    /// 各行の階層の線。追加中の入力欄も 1 行として数え、線が途中で切れないようにする
+    private func treeGuides(for rows: [TodoTask], anchorId: String?) -> [String: [Bool]] {
+        var ids = rows.map(\.id)
+        var levels = rows.map(\.indentLevel)
+        if case .newSubtask(let parentId)? = inlineEdit, let anchorId,
+           let parent = rows.first(where: { $0.id == parentId }), let anchor = ids.firstIndex(of: anchorId) {
+            ids.insert(Self.newSubtaskGuideId, at: anchor + 1)
+            levels.insert(parent.indentLevel + 1, at: anchor + 1)
+        }
+        return Dictionary(zip(ids, TreeGuides.continuations(levels: levels)), uniquingKeysWith: { first, _ in first })
+    }
+
+    private static let newSubtaskGuideId = "__tomado.newSubtask__"
+
+    /// 線は行の上端から下端まで引くので、隣の行とすき間なくつながる
+    @ViewBuilder
+    private func treeGuide(_ continues: [Bool]?, isCompleted: Bool) -> some View {
+        if let continues {
+            TreeGuides(
+                continues: continues,
+                titleY: isCompleted ? 12 : Self.insertLineHeight + 6 + 8,
+                // 親の題名の書き出しのすぐ下
+                leading: 12 + Self.markerWidth + 6 + 4, step: Self.indentStep)
         }
     }
 
@@ -1355,6 +1501,17 @@ struct FocusedMainView: View {
         return rows[last].id
     }
 
+    /// 実績（作業した時間）
+    @ViewBuilder
+    private func effortText(_ task: TodoTask) -> some View {
+        if let label = task.effortLabel {
+            Text(label)
+                .font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundColor(.secondary)
+                .help(String(localized: "tooltip.effort"))
+        }
+    }
+
     /// 優先度セレクタ（3つの独立ボタン）
     private func prioritySelector(for task: TodoTask) -> some View {
         HStack(spacing: 2) {
@@ -1365,6 +1522,8 @@ struct FocusedMainView: View {
                         .foregroundColor(task.priority == priority ? colorFor(priority) : .secondary.opacity(0.3))
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "tooltip.priority \(priority.symbol)"))
+                .accessibilityAddTraits(task.priority == priority ? .isSelected : [])
             }
         }
     }
@@ -1403,16 +1562,10 @@ struct FocusedMainView: View {
         // 全ての祖先が完了している場合はインデント表示
         let showIndent = task.indentLevel > 0 && !hasIncompleteAncestor
 
-        return HStack(spacing: 4) {
-            // インデント（全祖先が完了している場合）
-            if showIndent {
-                Rectangle()
-                    .fill(Color.clear)
-                    .frame(width: CGFloat(task.indentLevel * 16))
-            }
-
+        return HStack(spacing: 6) {
             Image(systemName: "checkmark")
                 .font(.caption)
+                .frame(width: Self.markerWidth)
                 .foregroundColor(.green)
 
             // 未完了の祖先がある場合：全祖先を表示（完了済み祖先は打ち消し線）
@@ -1437,14 +1590,12 @@ struct FocusedMainView: View {
 
             Spacer()
 
-            if task.pomodoros > 0 {
-                Text("\(task.pomodoros)×")
-                    .font(.system(size: 10, weight: .medium, design: .monospaced))
-                    .foregroundColor(.secondary.opacity(0.55))
-            }
+            effortText(task)
         }
+        .padding(.leading, Self.completedInset(level: showIndent ? task.indentLevel : 0))
         .contextMenu {
             Button(String(localized: "button.rename")) { beginRename(task) }
+            notesMenuItem(for: task)
             Divider()
             Button(String(localized: "button.uncomplete")) { requestUncomplete(task) }
             duplicateMenuItem(for: task)
@@ -1461,37 +1612,20 @@ struct FocusedMainView: View {
             let stats = taskListVM.taskList.stats
             Text("\(stats.completed)/\(stats.total)")
                 .font(.caption)
-                .foregroundColor(.secondary.opacity(0.6))
+                .foregroundColor(.secondary)
                 .layoutPriority(1)
                 .fixedSize()
 
             Spacer()
 
-            // 視覚状態が重要な toggle 類だけ常時表示
-            timetableButton()
-                .keyboardShortcut("k", modifiers: [.command, .shift])
+            // よく使うものだけ並べ、残りは「…」とメニューバーに置く
             timerPresetButton()
-                .keyboardShortcut("t", modifiers: [.command, .shift])
-            viewModeButton()
-                .keyboardShortcut("v", modifiers: [.command, .shift])
-            sortButton()
-                .disabled(taskListVM.taskList.tasks.isEmpty)
-                .keyboardShortcut("s", modifiers: [.command, .shift])
-            minimalToggleButton()
-                .keyboardShortcut("m", modifiers: [.command, .shift])
             plannerToggleButton()
-                .keyboardShortcut("d", modifiers: [.command, .shift])
-
-            // overflow メニュー（ピン・キャプチャ・I/O・破壊系）
+            minimalToggleButton()
             moreMenuButton
-
-            // 設定（常時アクセス可能性を保つ）
-            footerButton(id: "settings", icon: "gear") {
-                showSettings = true
+            footerButton(id: "settings", icon: "gear", label: String(localized: "menu.settings")) {
+                SettingsWindowController.shared.show()
             }
-
-            // 非表示のキーボードショートカット担保
-            hiddenFooterShortcuts
         }
     }
 
@@ -1499,9 +1633,7 @@ struct FocusedMainView: View {
     private func performImport() {
         let result = taskListVM.importFromClipboard()
         if result.added > 0 {
-            if sortState != .unsorted {
-                taskListVM.sort(ascending: sortState == .ascending)
-            }
+            keepSorted()
             showToast(
                 result.skipped > 0
                     ? String(localized: "toast.importedWithSkipped \(result.added) \(result.skipped)")
@@ -1516,6 +1648,25 @@ struct FocusedMainView: View {
     /// overflow メニュー: ピン留め・I/O・破壊系をまとめる
     private var moreMenuButton: some View {
         Menu {
+            Picker(selection: Binding(get: { sortState }, set: { applySort($0) })) {
+                Text(String(localized: "menu.sort.manual")).tag(SortState.unsorted)
+                Text(String(localized: "menu.sort.high")).tag(SortState.descending)
+                Text(String(localized: "menu.sort.low")).tag(SortState.ascending)
+                Text(String(localized: "menu.sort.due")).tag(SortState.due)
+            } label: {
+                Label(String(localized: "menu.sortBy"), systemImage: "arrow.up.arrow.down")
+            }
+            .pickerStyle(.menu)
+
+            Toggle(isOn: Binding(get: { viewMode == .hierarchy }, set: { _ in toggleViewMode() })) {
+                Label(String(localized: "menu.keepHierarchy"), systemImage: "list.bullet.indent")
+            }
+            Toggle(isOn: Binding(get: { timer.timetableEnabled }, set: { _ in toggleTimetableMode() })) {
+                Label(String(localized: "settings.timetable.enabled"), systemImage: "calendar.badge.clock")
+            }
+
+            Divider()
+
             Button {
                 toggleTopmost()
             } label: {
@@ -1528,7 +1679,7 @@ struct FocusedMainView: View {
             Divider()
 
             Button {
-                showQuickCapture = true
+                QuickCaptureController.shared.show()
             } label: {
                 Label(String(localized: "menu.quickCapture"), systemImage: "square.and.pencil")
             }
@@ -1538,8 +1689,7 @@ struct FocusedMainView: View {
                 Label(String(localized: "menu.import"), systemImage: "square.and.arrow.down")
             }
             Button {
-                taskListVM.exportToClipboard()
-                showToast(String(localized: "toast.exported"))
+                performExport()
             } label: {
                 Label(String(localized: "menu.export"), systemImage: "square.and.arrow.up")
             }
@@ -1569,46 +1719,14 @@ struct FocusedMainView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .frame(width: 24)
-    }
-
-    /// メニュー化したものでもキーボードショートカットは生かす
-    private var hiddenFooterShortcuts: some View {
-        Group {
-            Button("") { toggleTopmost() }
-                .keyboardShortcut("p", modifiers: [.command, .shift])
-            Button("") { showQuickCapture = true }
-                .keyboardShortcut("i", modifiers: [.command, .shift])
-            Button("") { acceptPlanSuggestion() }
-                .keyboardShortcut("j", modifiers: .command)
-            Button("") { performImport() }
-            // ⌘V / ⌘C は OS の貼り付け・コピーに譲る（入力欄にペーストできなくなるため）
-            .keyboardShortcut("v", modifiers: [.command, .option])
-            Button("") {
-                taskListVM.exportToClipboard()
-                showToast(String(localized: "toast.exported"))
-            }
-            .disabled(taskListVM.taskList.tasks.isEmpty)
-            .keyboardShortcut("c", modifiers: [.command, .option])
-            Button("") { showClearCompletedConfirm = true }
-                .disabled(taskListVM.taskList.tasks.filter { $0.isCompleted }.isEmpty)
-                .keyboardShortcut(.delete, modifiers: .command)
-            Button("") { showClearAllConfirm = true }
-                .disabled(taskListVM.taskList.tasks.isEmpty)
-                .keyboardShortcut(.delete, modifiers: [.command, .shift])
-        }
-        .opacity(0)
-        .frame(width: 0, height: 0)
-        .accessibilityHidden(true)
+        .help(String(localized: "tooltip.more"))
+        .accessibilityLabel(String(localized: "tooltip.more"))
     }
 
     // MARK: - Helpers
 
     private func toggleTimer() {
-        if timer.isRunning {
-            timer.pause()
-        } else {
-            timer.start()
-        }
+        timer.toggle()
     }
 
     /// その行が名前変更中か
@@ -1645,9 +1763,9 @@ struct FocusedMainView: View {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
                 taskListVM.addTask(title: trimmed, parentId: parentId)
-                sortState = .unsorted
             }
         }
+        if sortState == .due { keepSorted() }
         isInputFocused = true
     }
 
@@ -1667,6 +1785,31 @@ struct FocusedMainView: View {
         pendingUncompleteTaskId = task.id
         pendingUncompleteSubtaskCount = count
         showUncompleteWithSubtasksConfirm = true
+    }
+
+    private func dueMenu(for task: TodoTask) -> some View {
+        Menu(String(localized: "due.menu")) {
+            ForEach([(0, String(localized: "due.today")), (1, String(localized: "due.tomorrow")), (7, String(localized: "due.nextWeek"))], id: \.0) { days, label in
+                Button(label) { setDue(Calendar.current.date(byAdding: .day, value: days, to: Date()), for: task) }
+            }
+            Button(String(localized: "due.pick")) { editingDueTask = task }
+            if task.due != nil {
+                Divider()
+                Button(String(localized: "due.clear")) { setDue(nil, for: task) }
+            }
+        }
+    }
+
+    private func setDue(_ date: Date?, for task: TodoTask) {
+        taskListVM.setDue(date, forTaskId: task.id)
+        if sortState == .due { keepSorted() }
+    }
+
+    /// 右クリックメニューのメモ。まだ無ければ「追加」と出す
+    private func notesMenuItem(for task: TodoTask) -> some View {
+        Button(task.notes == nil ? String(localized: "button.addNotes") : String(localized: "button.editNotes")) {
+            editingNotesTask = task
+        }
     }
 
     /// 右クリックメニューの「複製」（サブタスクがあれば一緒に複製される）
@@ -1751,8 +1894,8 @@ struct FocusedMainView: View {
     }
 
     private func postponeCurrentTask() {
-        taskListVM.postponeCurrentTask()
-        showToast(String(localized: "toast.postponed"))
+        let moved = taskListVM.postponeCurrentTask()
+        showToast(moved ? String(localized: "toast.postponed") : String(localized: "toast.nextTask"))
     }
 
     private func updateTimerTask() {
@@ -1769,19 +1912,6 @@ struct FocusedMainView: View {
 
     private func formatTime(_ seconds: Int) -> String { TomadoFormat.timer(seconds) }
 
-    private var phaseText: String {
-        if let segment = timer.currentSegment {
-            return TomadoFormat.timetablePhase(segment)
-        }
-        let cycle = timer.sessionPomodoros + 1
-        let total = timer.pomodorosUntilLongBreak
-        switch timer.currentPhase {
-        case .work: return String(localized: "phase.work \(cycle) \(total)")
-        case .break_: return String(localized: "phase.break \(cycle) \(total)")
-        case .longBreak: return String(localized: "phase.longBreak")
-        }
-    }
-
     private var phaseColor: Color {
         switch timer.currentPhase {
         case .work: return .blue
@@ -1795,447 +1925,6 @@ struct FocusedMainView: View {
         case .low: return .gray
         case .medium: return .blue
         case .high: return .red
-        }
-    }
-}
-
-// MARK: - Settings View
-
-struct SettingsView: View {
-    @ObservedObject var timer: PomodoroTimer
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var workMinutes: Int
-    @State private var breakMinutes: Int
-    @State private var longBreakMinutes: Int
-    @State private var cycleCount: Int
-    @State private var soundEnabled: Bool
-    @State private var completionSound: String
-    @State private var startSound: String
-    @State private var separateStartEndSounds: Bool
-    @State private var soundVolume: Double
-
-    // 以下は「保存」を押すまで確定しない下書き（キャンセルで捨てられる）
-    @State private var importAllowListFormat: Bool
-    @State private var indentStyle: String
-    @State private var indentSpaces: Int
-    @State private var appLanguage: String
-    @State private var shortFocusWork: Int
-    @State private var shortFocusBreak: Int
-    @State private var shortFocusLongBreak: Int
-    @State private var deepFocusWork: Int
-    @State private var deepFocusBreak: Int
-    @State private var deepFocusLongBreak: Int
-    @State private var strictBreakMode: Bool
-    @State private var timetableEnabled: Bool
-    @State private var timetableSessions: Int
-    @State private var timetableRatio: Int
-    @State private var timetableText: String
-    @State private var newTaskPlacement: String
-    @State private var plannerStartHour: Int
-    @State private var plannerEndHour: Int
-    @State private var plannerCalendarEnabled: Bool
-    @State private var plannerCalendarIds: Set<String>?  // nil = 全カレンダー
-    @State private var plannerICSURLs: [String]
-
-    /// 現在選択中のプリセット（保存時に、編集されたプリセットの時間をタイマーへ反映するのに使う）
-    @AppStorage("timerPreset") private var timerPreset: FocusedMainView.TimerPreset = .shortFocus
-
-    /// 開いたときのプリセット時間。「保存」で本当に編集されたかを判定するのに使う
-    @State private var initialPresetMinutes: (work: Int, breakMin: Int, longBreak: Int) = (0, 0, 0)
-
-    private static func storedInt(_ key: String, _ fallback: Int) -> Int {
-        UserDefaults.standard.object(forKey: key) as? Int ?? fallback
-    }
-
-    init(timer: PomodoroTimer) {
-        self.timer = timer
-        _workMinutes = State(initialValue: timer.workDuration / 60)
-        _breakMinutes = State(initialValue: timer.breakDuration / 60)
-        _longBreakMinutes = State(initialValue: timer.longBreakDuration / 60)
-        _cycleCount = State(initialValue: timer.pomodorosUntilLongBreak)
-        _soundEnabled = State(initialValue: timer.soundEnabled)
-        _completionSound = State(initialValue: timer.completionSound)
-        _startSound = State(initialValue: timer.startSound)
-        _separateStartEndSounds = State(initialValue: timer.separateStartEndSounds)
-        _soundVolume = State(initialValue: timer.soundVolume)
-
-        let defaults = UserDefaults.standard
-        _importAllowListFormat = State(initialValue: defaults.bool(forKey: "importAllowListFormat"))
-        _indentStyle = State(initialValue: defaults.string(forKey: "indentStyle") ?? "spaces")
-        _indentSpaces = State(initialValue: Self.storedInt("indentSpaces", 2))
-        _appLanguage = State(initialValue: defaults.string(forKey: "appLanguage") ?? "system")
-        _shortFocusWork = State(initialValue: Self.storedInt("shortFocusWork", 12))
-        _shortFocusBreak = State(initialValue: Self.storedInt("shortFocusBreak", 3))
-        _shortFocusLongBreak = State(initialValue: Self.storedInt("shortFocusLongBreak", 15))
-        _deepFocusWork = State(initialValue: Self.storedInt("deepFocusWork", 35))
-        _deepFocusBreak = State(initialValue: Self.storedInt("deepFocusBreak", 10))
-        _deepFocusLongBreak = State(initialValue: Self.storedInt("deepFocusLongBreak", 30))
-        _strictBreakMode = State(initialValue: defaults.bool(forKey: "strictBreakMode"))
-        _timetableEnabled = State(initialValue: timer.timetableEnabled)
-        _timetableSessions = State(initialValue: timer.timetableSessions)
-        _timetableRatio = State(initialValue: Int(timer.timetableRatio.rounded()))
-        _timetableText = State(initialValue: timer.timetable.text)
-        _newTaskPlacement = State(initialValue: defaults.string(forKey: "newTaskPlacement") ?? "top")
-        _plannerStartHour = State(initialValue:
-            defaults.object(forKey: DayPlanner.startHourKey) as? Int ?? DayPlanner.defaultStartHour)
-        _plannerEndHour = State(initialValue:
-            defaults.object(forKey: DayPlanner.endHourKey) as? Int ?? DayPlanner.defaultEndHour)
-        _plannerCalendarEnabled = State(initialValue: defaults.bool(forKey: DayPlanner.calendarEnabledKey))
-        _plannerCalendarIds = State(initialValue: defaults.stringArray(forKey: DayPlanner.calendarIdsKey).map(Set.init))
-        _plannerICSURLs = State(initialValue: defaults.stringArray(forKey: DayPlanner.icsURLsKey) ?? [])
-    }
-
-    /// 下書きを現在値から取り直す。
-    /// Settings シーン（⌘,）のビューは一度しか init されず閉じても生き続けるので、
-    /// 開くたびにここで読み直さないと古い値で上書き保存してしまう
-    private func reloadDrafts() {
-        let defaults = UserDefaults.standard
-        workMinutes = timer.workDuration / 60
-        breakMinutes = timer.breakDuration / 60
-        longBreakMinutes = timer.longBreakDuration / 60
-        cycleCount = timer.pomodorosUntilLongBreak
-        soundEnabled = timer.soundEnabled
-        completionSound = timer.completionSound
-        startSound = timer.startSound
-        separateStartEndSounds = timer.separateStartEndSounds
-        soundVolume = timer.soundVolume
-
-        importAllowListFormat = defaults.bool(forKey: "importAllowListFormat")
-        indentStyle = defaults.string(forKey: "indentStyle") ?? "spaces"
-        indentSpaces = Self.storedInt("indentSpaces", 2)
-        appLanguage = defaults.string(forKey: "appLanguage") ?? "system"
-        shortFocusWork = Self.storedInt("shortFocusWork", 12)
-        shortFocusBreak = Self.storedInt("shortFocusBreak", 3)
-        shortFocusLongBreak = Self.storedInt("shortFocusLongBreak", 15)
-        deepFocusWork = Self.storedInt("deepFocusWork", 35)
-        deepFocusBreak = Self.storedInt("deepFocusBreak", 10)
-        deepFocusLongBreak = Self.storedInt("deepFocusLongBreak", 30)
-        strictBreakMode = defaults.bool(forKey: "strictBreakMode")
-        timetableEnabled = timer.timetableEnabled
-        timetableSessions = timer.timetableSessions
-        timetableRatio = Int(timer.timetableRatio.rounded())
-        timetableText = timer.timetable.text
-        newTaskPlacement = defaults.string(forKey: "newTaskPlacement") ?? "top"
-        plannerStartHour = defaults.object(forKey: DayPlanner.startHourKey) as? Int ?? DayPlanner.defaultStartHour
-        plannerEndHour = defaults.object(forKey: DayPlanner.endHourKey) as? Int ?? DayPlanner.defaultEndHour
-        plannerCalendarEnabled = defaults.bool(forKey: DayPlanner.calendarEnabledKey)
-        plannerCalendarIds = defaults.stringArray(forKey: DayPlanner.calendarIdsKey).map(Set.init)
-        plannerICSURLs = defaults.stringArray(forKey: DayPlanner.icsURLsKey) ?? []
-
-        initialPresetMinutes = activePresetMinutes
-    }
-
-    /// 下書きのテキストから読める時限表と、読めなかった行数
-    private var parsedTimetable: (timetable: Timetable, errors: [Int]) {
-        Timetable.parse(timetableText)
-    }
-
-    /// 「100分 → 🐢 26:40 + 6:40 ／ 🐇 13:20 + 3:20」の行を、時限の長さごとに作る
-    private var timetablePreviewLines: [String] {
-        let periods = parsedTimetable.timetable.periods
-        guard !periods.isEmpty else { return [] }
-
-        var seen: Set<Int> = []
-        return periods.compactMap { period in
-            let minutes = period.lengthMinutes
-            guard minutes > 0, seen.insert(minutes).inserted else { return nil }
-            let ratio = Double(timetableRatio)
-            let coarse = TimetableSchedule.durations(
-                periodMinutes: minutes, sessions: timetableSessions, ratio: ratio)
-            let fine = TimetableSchedule.durations(
-                periodMinutes: minutes, sessions: timetableSessions * 2, ratio: ratio)
-            return String(
-                localized:
-                    "settings.timetable.preview \(minutes) \(TomadoFormat.timer(coarse.work)) \(TomadoFormat.timer(coarse.breakTime)) \(TomadoFormat.timer(fine.work)) \(TomadoFormat.timer(fine.breakTime))"
-            )
-        }
-    }
-
-    /// 現在選択中のプリセットの下書き値
-    private var activePresetMinutes: (work: Int, breakMin: Int, longBreak: Int) {
-        switch timerPreset {
-        case .shortFocus: (shortFocusWork, shortFocusBreak, shortFocusLongBreak)
-        case .deepFocus: (deepFocusWork, deepFocusBreak, deepFocusLongBreak)
-        }
-    }
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Text(String(localized: "settings.title"))
-                .font(.headline)
-
-            Form {
-                Section(String(localized: "settings.shortcuts")) {
-                    Text(String(localized: "settings.shortcuts.row1"))
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.secondary)
-                    Text(String(localized: "settings.shortcuts.row2"))
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.secondary)
-                    Text(String(localized: "settings.shortcuts.row3"))
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.secondary)
-                    Text(String(localized: "settings.shortcuts.row4"))
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.secondary)
-                }
-
-                Section("🐇 " + String(localized: "settings.shortFocus")) {
-                    Stepper(String(localized: "settings.work \(shortFocusWork)"), value: $shortFocusWork, in: 1...60)
-                    Stepper(String(localized: "settings.break \(shortFocusBreak)"), value: $shortFocusBreak, in: 1...30)
-                    Stepper(String(localized: "settings.longBreak \(shortFocusLongBreak)"), value: $shortFocusLongBreak, in: 1...60)
-                }
-
-                Section("🐢 " + String(localized: "settings.deepFocus")) {
-                    Stepper(String(localized: "settings.work \(deepFocusWork)"), value: $deepFocusWork, in: 1...60)
-                    Stepper(String(localized: "settings.break \(deepFocusBreak)"), value: $deepFocusBreak, in: 1...30)
-                    Stepper(String(localized: "settings.longBreak \(deepFocusLongBreak)"), value: $deepFocusLongBreak, in: 1...60)
-                }
-
-                Section("🗓 " + String(localized: "settings.timetable")) {
-                    Toggle(String(localized: "settings.timetable.enabled"), isOn: $timetableEnabled)
-                        .help(String(localized: "settings.timetable.help"))
-
-                    Stepper(
-                        String(localized: "settings.timetable.sessions \(timetableSessions)"),
-                        value: $timetableSessions, in: 1...8
-                    )
-                    Stepper(
-                        String(localized: "settings.timetable.ratio \(timetableRatio)"),
-                        value: $timetableRatio, in: 2...9
-                    )
-
-                    Text(String(localized: "settings.timetable.periods"))
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                    TextEditor(text: $timetableText)
-                        .font(.system(size: 11, design: .monospaced))
-                        .frame(height: 76)
-                        .scrollContentBackground(.hidden)
-                        .padding(4)
-                        .background(Color.primary.opacity(0.04))
-                        .cornerRadius(6)
-
-                    ForEach(timetablePreviewLines, id: \.self) { line in
-                        Text(line)
-                            .font(.system(size: 10, design: .monospaced))
-                            .foregroundColor(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    // 空にしても黙って前の時限表に戻る、を避ける
-                    if parsedTimetable.timetable.isEmpty {
-                        Text(String(localized: "settings.timetable.needsPeriods"))
-                            .font(.caption)
-                            .foregroundColor(.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                    } else if !parsedTimetable.errors.isEmpty {
-                        Text(
-                            String(
-                                localized:
-                                    "settings.timetable.invalidLines \(parsedTimetable.errors.count)")
-                        )
-                        .font(.caption)
-                        .foregroundColor(.red)
-                    }
-                }
-
-                Section(String(localized: "settings.breakLock")) {
-                    Toggle(String(localized: "settings.breakLock.enabled"), isOn: $strictBreakMode)
-                        .help(String(localized: "settings.breakLock.help"))
-                }
-
-                Section(String(localized: "settings.sound")) {
-                    Toggle(String(localized: "settings.sound.enabled"), isOn: $soundEnabled)
-
-                    if soundEnabled {
-                        HStack {
-                            Picker(String(localized: "settings.sound.completion"), selection: $completionSound) {
-                                ForEach(timer.availableSounds, id: \.self) { sound in
-                                    Text(sound).tag(sound)
-                                }
-                            }
-                            Button("▶") {
-                                timer.soundVolume = soundVolume
-                                playSound(completionSound)
-                            }
-                            .buttonStyle(.bordered)
-                        }
-
-                        Toggle(String(localized: "settings.sound.separateStart"), isOn: $separateStartEndSounds)
-
-                        if separateStartEndSounds {
-                            HStack {
-                                Picker(String(localized: "settings.sound.start"), selection: $startSound) {
-                                    ForEach(timer.availableSounds, id: \.self) { sound in
-                                        Text(sound).tag(sound)
-                                    }
-                                }
-                                Button("▶") {
-                                    timer.soundVolume = soundVolume
-                                    playSound(startSound)
-                                }
-                                .buttonStyle(.bordered)
-                            }
-                        }
-
-                        HStack {
-                            Text(String(localized: "settings.sound.volume"))
-                            Slider(value: $soundVolume, in: 0...1)
-                        }
-                    }
-                }
-
-                Section(String(localized: "settings.planner")) {
-                    // 終わりは始まりより後だけ選べる（逆転した範囲は作らせない）
-                    Picker(String(localized: "settings.planner.start"), selection: $plannerStartHour) {
-                        ForEach(0..<24, id: \.self) { Text("\($0):00").tag($0) }
-                    }
-                    .onChange(of: plannerStartHour) { _, start in
-                        if plannerEndHour <= start { plannerEndHour = start + 1 }
-                    }
-                    Picker(String(localized: "settings.planner.end"), selection: $plannerEndHour) {
-                        ForEach((plannerStartHour + 1)...24, id: \.self) { Text("\($0):00").tag($0) }
-                    }
-                }
-
-                PlannerCalendarSettings(
-                    macEnabled: $plannerCalendarEnabled,
-                    selectedIds: $plannerCalendarIds,
-                    icsURLs: $plannerICSURLs)
-
-                Section(String(localized: "settings.tasks")) {
-                    Picker(String(localized: "settings.tasks.placement"), selection: $newTaskPlacement) {
-                        Text(String(localized: "settings.tasks.placement.top")).tag("top")
-                        Text(String(localized: "settings.tasks.placement.bottom")).tag("bottom")
-                    }
-                    .pickerStyle(.segmented)
-                    Text(String(localized: "settings.tasks.placement.help"))
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Section {
-                    Toggle(String(localized: "settings.import.allowList"), isOn: $importAllowListFormat)
-                        .help(String(localized: "settings.import.allowList.help"))
-                    Text(String(localized: "settings.import.allowList.tradeoff"))
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } header: {
-                    Text(String(localized: "settings.import"))
-                }
-
-                Section(String(localized: "settings.export")) {
-                    Picker(String(localized: "settings.export.indent"), selection: $indentStyle) {
-                        Text(String(localized: "settings.export.spaces")).tag("spaces")
-                        Text(String(localized: "settings.export.tab")).tag("tab")
-                    }
-                    .pickerStyle(.segmented)
-
-                    if indentStyle == "spaces" {
-                        Stepper(String(localized: "settings.export.spaceCount \(indentSpaces)"), value: $indentSpaces, in: 1...8)
-                    }
-                }
-
-                Section(String(localized: "settings.language")) {
-                    Picker(String(localized: "settings.language"), selection: $appLanguage) {
-                        Text(String(localized: "settings.language.system")).tag("system")
-                        Text("English").tag("en")
-                        Text("日本語").tag("ja")
-                    }
-                }
-            }
-            .formStyle(.grouped)
-
-            HStack {
-                Button(String(localized: "button.cancel")) { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Spacer()
-                Button(String(localized: "button.save")) {
-                    save()
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-            }
-            .padding(.horizontal)
-        }
-        .padding()
-        .frame(width: 340, height: 520)
-        .onAppear { reloadDrafts() }
-    }
-
-    private func save() {
-        let defaults = UserDefaults.standard
-        defaults.set(newTaskPlacement, forKey: "newTaskPlacement")
-        defaults.set(plannerStartHour, forKey: DayPlanner.startHourKey)
-        defaults.set(plannerEndHour, forKey: DayPlanner.endHourKey)
-        defaults.set(plannerCalendarEnabled, forKey: DayPlanner.calendarEnabledKey)
-        if let ids = plannerCalendarIds {
-            defaults.set(ids.sorted(), forKey: DayPlanner.calendarIdsKey)
-        } else {
-            defaults.removeObject(forKey: DayPlanner.calendarIdsKey)
-        }
-        defaults.set(plannerICSURLs, forKey: DayPlanner.icsURLsKey)
-        defaults.set(importAllowListFormat, forKey: "importAllowListFormat")
-        defaults.set(indentStyle, forKey: "indentStyle")
-        defaults.set(indentSpaces, forKey: "indentSpaces")
-        defaults.set(shortFocusWork, forKey: "shortFocusWork")
-        defaults.set(shortFocusBreak, forKey: "shortFocusBreak")
-        defaults.set(shortFocusLongBreak, forKey: "shortFocusLongBreak")
-        defaults.set(deepFocusWork, forKey: "deepFocusWork")
-        defaults.set(deepFocusBreak, forKey: "deepFocusBreak")
-        defaults.set(deepFocusLongBreak, forKey: "deepFocusLongBreak")
-        defaults.set(strictBreakMode, forKey: "strictBreakMode")
-        defaults.set(appLanguage, forKey: "appLanguage")
-        applyLanguage(appLanguage)
-
-        // 選択中プリセットの時間を「このシートで編集した場合だけ」タイマーへ反映する。
-        // updateSettings は走行中のサイクルを畳んでしまうので、
-        // タイマーの現在値ではなく開いたときの下書きと比べる（両者はもともと食い違いうる）
-        let active = activePresetMinutes
-        let changed = active != initialPresetMinutes
-            || cycleCount != timer.pomodorosUntilLongBreak
-        if changed {
-            timer.updateSettings(
-                workMinutes: active.work,
-                breakMinutes: active.breakMin,
-                longBreakMinutes: active.longBreak,
-                pomodorosUntilLongBreak: cycleCount
-            )
-        }
-
-        timer.soundEnabled = soundEnabled
-        timer.completionSound = completionSound
-        timer.startSound = startSound
-        timer.separateStartEndSounds = separateStartEndSounds
-        timer.soundVolume = soundVolume
-
-        // 時間割は「読めた行だけ」を採用する。1 行も読めなければ既存の時限表を残す
-        let parsed = parsedTimetable.timetable
-        if !parsed.isEmpty {
-            timer.timetable = parsed
-        }
-        timer.timetableSessions = timetableSessions
-        timer.timetableRatio = Double(timetableRatio)
-        timer.timetableEnabled = timetableEnabled
-        timer.refreshTimetable()
-    }
-
-    private func playSound(_ soundName: String) {
-        if let sound = NSSound(named: soundName) {
-            sound.volume = Float(soundVolume)
-            sound.play()
-        }
-    }
-
-    private func applyLanguage(_ language: String) {
-        if language == "system" {
-            UserDefaults.standard.removeObject(forKey: "AppleLanguages")
-        } else {
-            UserDefaults.standard.set([language], forKey: "AppleLanguages")
         }
     }
 }
@@ -2263,6 +1952,11 @@ struct ModifierKeyAwarePriorityButtons: View {
 
     private func priorityButton(_ priority: Priority, _ label: String) -> some View {
         let isActive = priority == activePriority
+        let key = switch priority {
+        case .low: "⇧↩"
+        case .medium: "↩"
+        case .high: "⌘↩"
+        }
         return Button(action: { onAdd(priority) }) {
             Text(label)
                 .font(.system(size: 12, weight: .bold, design: .monospaced))
@@ -2274,6 +1968,8 @@ struct ModifierKeyAwarePriorityButtons: View {
         }
         .buttonStyle(.plain)
         .disabled(isDisabled)
+        .help(String(localized: "tooltip.addPriority \(label) \(key)"))
+        .accessibilityLabel(String(localized: "tooltip.addPriority \(label) \(key)"))
     }
 }
 
@@ -2308,9 +2004,6 @@ class ModifierKeyMonitor: ObservableObject {
     }
 }
 
-// MARK: - Quick Capture
-
-/// 集中を切らずに思考を捕捉するための軽量シート
 // MARK: - Completion Burst
 
 /// タスク完了の瞬間に一度だけ弾ける演出。trigger が変わるたびに最初から再生する
@@ -2319,6 +2012,7 @@ struct CompletionBurstView: View {
     let trigger: Int
     let isMilestone: Bool
     @State private var startedAt: Date?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var duration: TimeInterval { isMilestone ? 1.4 : 0.8 }
     private static let confettiColors: [Color] = [.red, .orange, .yellow, .green, .blue, .purple, .pink]
@@ -2349,6 +2043,18 @@ struct CompletionBurstView: View {
         let k = min(1, min(size.width, size.height) / 220)
         let easeOut = 1 - pow(1 - t, 3)
         let fade = t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4
+
+        // 「視差効果を減らす」がオンなら、チェックが出て消えるだけにする
+        if reduceMotion {
+            var check = ctx
+            check.opacity = fade
+            let symbol = check.resolve(
+                Text(Image(systemName: "checkmark.circle.fill"))
+                    .font(.system(size: 44 * k))
+                    .foregroundColor(.green))
+            check.draw(symbol, at: center, anchor: .center)
+            return
+        }
 
         // 広がるリング
         let ringRadius = (24 + 56 * easeOut) * k
@@ -2399,7 +2105,7 @@ struct CompletionBurstView: View {
     /// 完了音。タイマーのサウンド設定（オン/オフ・音量）に従う
     @MainActor
     static func playSound(milestone: Bool, timer: PomodoroTimer) {
-        guard timer.soundEnabled, let sound = NSSound(named: milestone ? "Glass" : "Pop") else { return }
+        guard timer.canPlaySound, let sound = NSSound(named: milestone ? "Glass" : "Pop") else { return }
         sound.volume = Float(timer.soundVolume)
         sound.play()
     }
@@ -2407,53 +2113,6 @@ struct CompletionBurstView: View {
     private static func noise(_ i: Int, _ salt: Int) -> Double {
         let x = sin(Double(i * 127 + salt * 311)) * 43758.5453
         return x - floor(x)
-    }
-}
-
-struct QuickCaptureView: View {
-    @Binding var text: String
-    let onSave: () -> Void
-    let onCancel: () -> Void
-
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
-                Image(systemName: "square.and.pencil")
-                    .foregroundColor(.secondary)
-                Text(String(localized: "quickCapture.title"))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundColor(.secondary)
-                    .textCase(.uppercase)
-                    .tracking(1)
-                Spacer()
-            }
-
-            TextField(String(localized: "quickCapture.placeholder"), text: $text, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(.system(size: 16))
-                .focused($focused)
-                .lineLimit(3...6)
-                .onSubmit {
-                    if !text.isEmpty { onSave() }
-                }
-
-            HStack {
-                Text(String(localized: "quickCapture.hint"))
-                    .font(.caption)
-                    .foregroundColor(.secondary.opacity(0.6))
-                Spacer()
-                Button(String(localized: "button.cancel")) { onCancel() }
-                    .keyboardShortcut(.cancelAction)
-                Button(String(localized: "button.save")) { onSave() }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(text.isEmpty)
-            }
-        }
-        .padding(20)
-        .frame(width: 380)
-        .onAppear { focused = true }
     }
 }
 
@@ -2547,48 +2206,51 @@ final class KeyableBorderlessWindow: NSWindow {
 
 @MainActor
 final class BreakLockWindowController: ObservableObject {
-    private var window: NSWindow?
+    private var windows: [NSWindow] = []
 
     func show(timer: PomodoroTimer, onSkip: @escaping () -> Void) {
-        guard window == nil else { return }
+        guard windows.isEmpty else { return }
 
-        let screenFrame = NSScreen.main?.frame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
+        // 外部ディスプレイが空いていると、そちらで作業を続けられてしまうので全画面に出す
+        let main = NSScreen.main
+        for screen in NSScreen.screens {
+            let lockWindow = KeyableBorderlessWindow(
+                contentRect: screen.frame,
+                styleMask: [.borderless, .fullSizeContentView],
+                backing: .buffered,
+                defer: false
+            )
+            lockWindow.isOpaque = false
+            lockWindow.backgroundColor = .clear
+            lockWindow.hasShadow = false
+            lockWindow.level = .screenSaver
+            lockWindow.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+            lockWindow.isMovable = false
+            lockWindow.isReleasedWhenClosed = false
+            lockWindow.setFrame(screen.frame, display: false)
 
-        let lockWindow = KeyableBorderlessWindow(
-            contentRect: screenFrame,
-            styleMask: [.borderless, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        lockWindow.isOpaque = false
-        lockWindow.backgroundColor = .clear
-        lockWindow.hasShadow = false
-        lockWindow.level = .screenSaver
-        lockWindow.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
-        lockWindow.ignoresMouseEvents = false
-        lockWindow.isMovable = false
-        lockWindow.isReleasedWhenClosed = false
-        lockWindow.setFrame(screenFrame, display: false)
-
-        let view = BreakLockView(
-            timer: timer,
-            onSkip: { [weak self] in
-                onSkip()
-                self?.hide()
+            let host = NSHostingView(rootView: BreakLockView(
+                timer: timer,
+                onSkip: { [weak self] in
+                    onSkip()
+                    self?.hide()
+                }
+            ))
+            host.frame = NSRect(origin: .zero, size: screen.frame.size)
+            host.autoresizingMask = [.width, .height]
+            lockWindow.contentView = host
+            if screen == main {
+                lockWindow.makeKeyAndOrderFront(nil)
+            } else {
+                lockWindow.orderFront(nil)
             }
-        )
-        let host = NSHostingView(rootView: view)
-        host.frame = screenFrame
-        host.autoresizingMask = [.width, .height]
-        lockWindow.contentView = host
-        lockWindow.makeKeyAndOrderFront(nil)
-
-        self.window = lockWindow
+            windows.append(lockWindow)
+        }
     }
 
     func hide() {
-        window?.orderOut(nil)
-        window = nil
+        windows.forEach { $0.orderOut(nil) }
+        windows = []
     }
 }
 
@@ -2611,14 +2273,7 @@ struct BreakLockView: View {
 
     private var phaseLabel: String {
         if timer.currentPhase == .work { return "" }
-        if let segment = timer.currentSegment {
-            return TomadoFormat.timetablePhase(segment)
-        }
-        switch timer.currentPhase {
-        case .work: return ""
-        case .break_: return String(localized: "phase.break \(timer.sessionPomodoros + 1) \(timer.pomodorosUntilLongBreak)")
-        case .longBreak: return String(localized: "phase.longBreak")
-        }
+        return TomadoFormat.phase(timer)
     }
 
     private var phaseProgress: Double { TomadoFormat.phaseProgress(timer) }
@@ -2678,15 +2333,17 @@ struct BreakLockView: View {
                         .stroke(phaseColor.opacity(0.12), lineWidth: 8)
                         .frame(width: 320, height: 320)
 
-                    Circle()
-                        .trim(from: 0, to: phaseProgress)
-                        .stroke(phaseColor.opacity(0.85),
-                                style: StrokeStyle(lineWidth: 8, lineCap: .round))
-                        .frame(width: 320, height: 320)
-                        .rotationEffect(.degrees(-90))
-                        .animation(.linear(duration: 0.5), value: phaseProgress)
+                    Ticking(clock: timer.countdown) {
+                        Circle()
+                            .trim(from: 0, to: phaseProgress)
+                            .stroke(phaseColor.opacity(0.85),
+                                    style: StrokeStyle(lineWidth: 8, lineCap: .round))
+                            .frame(width: 320, height: 320)
+                            .rotationEffect(.degrees(-90))
+                            .animation(.linear(duration: 0.5), value: phaseProgress)
+                    }
 
-                    Text(formatTime(timer.remainingSeconds))
+                    Ticking(clock: timer.countdown) { Text(formatTime(timer.remainingSeconds)) }
                         .font(.system(size: 110, weight: .ultraLight, design: .monospaced))
                         .foregroundColor(.primary)
                         .monospacedDigit()
@@ -2758,6 +2415,8 @@ final class MinimalWindowController: ObservableObject {
     private var window: NSWindow?
     private var observers: [NSObjectProtocol] = []
     private static let frameKey = "minimal_window_frame"
+
+    func owns(_ candidate: NSWindow) -> Bool { candidate === window }
     static let fixedSize = NSSize(width: 220, height: 140)
 
     func show(timer: PomodoroTimer, taskListVM: TaskListViewModel, onExit: @escaping () -> Void) {
@@ -2877,17 +2536,7 @@ struct MinimalTimerView: View {
     private var phaseProgress: Double { TomadoFormat.phaseProgress(timer) }
 
     private var phaseLabel: String {
-        if let segment = timer.currentSegment {
-            return TomadoFormat.timetablePhase(segment)
-        }
-        switch timer.currentPhase {
-        case .work:
-            return String(localized: "phase.work \(timer.sessionPomodoros + 1) \(timer.pomodorosUntilLongBreak)")
-        case .break_:
-            return String(localized: "phase.break \(timer.sessionPomodoros + 1) \(timer.pomodorosUntilLongBreak)")
-        case .longBreak:
-            return String(localized: "phase.longBreak")
-        }
+        TomadoFormat.phase(timer)
     }
 
     private func formatTime(_ seconds: Int) -> String { TomadoFormat.timer(seconds) }
@@ -2911,7 +2560,7 @@ struct MinimalTimerView: View {
                 Spacer(minLength: 6)
 
                 // 巨大タイマー
-                Text(formatTime(timer.remainingSeconds))
+                Ticking(clock: timer.countdown) { Text(formatTime(timer.remainingSeconds)) }
                     .font(.system(size: 52, weight: .ultraLight, design: .monospaced))
                     .foregroundColor(timer.isRunning ? .primary : .primary.opacity(0.5))
                     .monospacedDigit()
@@ -2925,7 +2574,7 @@ struct MinimalTimerView: View {
 
                 // タスク名 (サブタスクなら直接の親も薄く prefix) or フェーズラベル
                 Group {
-                    if timer.currentPhase == .work, let task = taskListVM.currentTask {
+                    if timer.currentPhase == .work, !timer.isAwaitingReturn, let task = taskListVM.currentTask {
                         HStack(spacing: 4) {
                             if let parent = directParentTitle(for: task) {
                                 Text(parent)
@@ -2960,10 +2609,12 @@ struct MinimalTimerView: View {
                         Capsule()
                             .fill(Color.primary.opacity(0.08))
                             .frame(height: 2)
-                        Capsule()
-                            .fill(phaseColor.opacity(0.7))
-                            .frame(width: geo.size.width * phaseProgress, height: 2)
-                            .animation(.linear(duration: 0.5), value: phaseProgress)
+                        Ticking(clock: timer.countdown) {
+                            Capsule()
+                                .fill(phaseColor.opacity(0.7))
+                                .frame(width: geo.size.width * phaseProgress, height: 2)
+                                .animation(.linear(duration: 0.5), value: phaseProgress)
+                        }
                     }
                 }
                 .frame(height: 2)
@@ -2985,6 +2636,7 @@ struct MinimalTimerView: View {
                     }
                     .buttonStyle(.plain)
                     .help(String(localized: "tooltip.minimalPin"))
+                    .accessibilityLabel(String(localized: "tooltip.minimalPin"))
                     .opacity(hovering ? 1.0 : 0)
                     .animation(.easeOut(duration: 0.15), value: hovering)
 
@@ -2997,8 +2649,8 @@ struct MinimalTimerView: View {
                             .background(.ultraThinMaterial, in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .keyboardShortcut("m", modifiers: [.command, .shift])
                     .help(String(localized: "tooltip.exitMinimal"))
+                    .accessibilityLabel(String(localized: "tooltip.exitMinimal"))
                     .opacity(hovering ? 1.0 : 0)
                     .animation(.easeOut(duration: 0.15), value: hovering)
                 }
@@ -3007,11 +2659,9 @@ struct MinimalTimerView: View {
             .padding(6)
 
             CompletionBurstView(trigger: celebrationTrigger, isMilestone: celebrationIsMilestone)
-
-            // キーボードショートカット (非表示ボタン)
-            minimalShortcuts
         }
         .onHover { hovering = $0 }
+        .onReceive(CommandHub.shared.commands) { handle($0) }
         .onAppear { applyPinState() }
         .onChange(of: isPinned) { _, _ in applyPinState() }
     }
@@ -3034,7 +2684,7 @@ struct MinimalTimerView: View {
     }
 
     private func toggleTimer() {
-        if timer.isRunning { timer.pause() } else { timer.start() }
+        timer.toggle()
     }
 
     /// 直接の親タスクのタイトル (なければ nil)
@@ -3046,38 +2696,34 @@ struct MinimalTimerView: View {
         return parent.title
     }
 
-    private var minimalShortcuts: some View {
-        Group {
-            Button("") { toggleTimer() }
-                .keyboardShortcut("p", modifiers: .command)
-            Button("") {
-                // ミニマル時は集中保護のためモーダル無しでカスケード完了 + 自動遷移
-                if let task = taskListVM.currentTask {
-                    let hadSubtasks = taskListVM.subtaskCount(for: task.id) > 0
-                    taskListVM.completeTask(id: task.id)
-                    let backToParent = taskListVM.focusParentIfSubtasksDone(for: task.id) != nil
-                    celebrate(milestone: hadSubtasks || backToParent)
-                    if taskListVM.currentTaskId == nil {
-                        taskListVM.advanceToNextTask(after: task.id)
-                    }
-                }
+    /// メニューとショートカットからの操作のうち、この小さな窓で意味のあるもの
+    private func handle(_ command: AppCommand) {
+        switch command {
+        case .toggleTimer: toggleTimer()
+        case .complete:
+            // ミニマル時は集中保護のためモーダル無しでカスケード完了 + 自動遷移（間違えたら ⌘Z）
+            guard let task = taskListVM.currentTask else { return }
+            let hadSubtasks = taskListVM.subtaskCount(for: task.id) > 0
+            taskListVM.completeTask(id: task.id)
+            let backToParent = taskListVM.focusParentIfSubtasksDone(for: task.id) != nil
+            celebrate(milestone: hadSubtasks || backToParent)
+            if taskListVM.currentTaskId == nil {
+                taskListVM.advanceToNextTask(after: task.id)
             }
-            .keyboardShortcut("d", modifiers: .command)
-            Button("") {
-                taskListVM.postponeCurrentTask()
-            }
-            .keyboardShortcut("l", modifiers: .command)
-            Button("") {
-                timer.skip()
-            }
-            .keyboardShortcut("s", modifiers: .command)
-            Button("") {
-                timer.resetCycle()
-            }
-            .keyboardShortcut("r", modifiers: .command)
+        case .postpone: taskListVM.postponeCurrentTask()
+        case .skip: timer.skip()
+        case .reset:
+            let before = timer.snapshot()
+            guard !timer.isTimetableActive else { return }
+            timer.resetCycle()
+            taskListVM.registerUndo { [timer] in timer.restore(before) }
+        case .switchToPlanned:
+            guard let planner = TomadoAppDelegate.shared?.dayPlanner,
+                  let next = planner.suggestion(
+                      currentTaskId: taskListVM.currentTask?.id, tasks: taskListVM.taskList.tasks)
+            else { return }
+            taskListVM.selectTask(id: next.task.id)
+        default: NSSound.beep()  // 一覧や計画が要る操作は、標準表示に戻ってから
         }
-        .opacity(0)
-        .frame(width: 0, height: 0)
-        .accessibilityHidden(true)
     }
 }

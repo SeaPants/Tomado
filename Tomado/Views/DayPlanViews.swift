@@ -1,23 +1,25 @@
 import EventKit
 import SwiftUI
 
-/// タスクごとの色。隣り合うブロックが同じ優先度でも見分けられるよう、優先度ではなく ID から決める
-/// （String.hashValue は起動ごとに変わるので、自前の決定的なハッシュを使う）
+/// タスクの色。隣り合うブロックが同じ優先度でも見分けられるよう、優先度とは別の色を使う
+/// 現在時刻の線と紛れる赤は入れない。似た色（青と藍、橙と茶）は離して並べる
 enum TaskTint {
-    private static let palette: [Color] = [.blue, .orange, .green, .purple, .pink, .teal, .indigo, .brown]
+    static let palette: [Color] = [.blue, .orange, .green, .purple, .pink, .teal, .brown, .indigo]
 
-    static func color(for taskId: String) -> Color {
-        var hash: UInt64 = 5381
-        for byte in taskId.utf8 { hash = hash &* 33 &+ UInt64(byte) }
-        return palette[Int(hash % UInt64(palette.count))]
+    static func color(for taskId: String, in plan: DayPlan) -> Color {
+        let index = plan.tints?[taskId] ?? DayPlan.preferredTint(for: taskId, paletteSize: palette.count)
+        return palette[index % palette.count]
     }
 }
 
-enum DayPlanFormat {
-    /// 秒数を "1:20" / "45m" のような短い表記にする
-    static func duration(seconds: Int) -> String {
-        let minutes = seconds / 60
-        return minutes >= 60 ? String(format: "%d:%02d", minutes / 60, minutes % 60) : "\(minutes)m"
+extension DayPlanner {
+    /// 「タスク 1:20 ＋ 未整理 16m · 計画 3:00」。未整理は、まだタスクに入れていない自動記録
+    func summary(of plan: DayPlan) -> String {
+        let worked = DayPlanFormat.duration(seconds: plan.totalWorkedSeconds)
+        let planned = DayPlanFormat.duration(seconds: plan.totalPlannedSlots * DayPlan.slotMinutes * 60)
+        guard plan.unsortedSeconds >= 60 else { return String(localized: "planner.summary \(worked) \(planned)") }
+        let unsorted = DayPlanFormat.duration(seconds: plan.unsortedSeconds)
+        return String(localized: "planner.summaryUnsorted \(worked) \(unsorted) \(planned)")
     }
 }
 
@@ -64,6 +66,9 @@ struct DayStripView: View {
         .frame(height: Self.height)
         .contentShape(Rectangle())
         .onTapGesture { onTogglePanel() }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(String(localized: "planner.title"))
+        .accessibilityAddTraits(.isButton)
         .help(String(localized: "planner.toggle"))
     }
 
@@ -73,7 +78,7 @@ struct DayStripView: View {
             currentTaskId: taskListVM.currentTask?.id, tasks: taskListVM.taskList.tasks
         ).map({ ($0.block, $0.task) }) {
             HStack(spacing: 6) {
-                Circle().fill(TaskTint.color(for: task.id)).frame(width: 6, height: 6)
+                Circle().fill(TaskTint.color(for: task.id, in: planner.plan)).frame(width: 6, height: 6)
                 Text(String(localized: "planner.suggestion \(task.title)"))
                     .lineLimit(1)
                 Spacer(minLength: 4)
@@ -93,11 +98,11 @@ struct DayStripView: View {
             .font(.system(size: 10, weight: .medium))
         } else {
             HStack {
-                Text(String(localized: "planner.summary \(DayPlanFormat.duration(seconds: planner.plan.totalWorkedSeconds)) \(DayPlanFormat.duration(seconds: planner.plan.totalPlannedSlots * DayPlan.slotMinutes * 60))"))
+                Text(planner.summary(of: planner.plan))
                 Spacer()
             }
             .font(.system(size: 10))
-            .foregroundColor(.secondary.opacity(0.7))
+            .foregroundColor(.secondary)
         }
     }
 
@@ -108,7 +113,7 @@ struct DayStripView: View {
         let isPast = slot < planner.currentSlot
         // 計画 > カレンダーの予定（濃い灰色）> 空き の順に背景を決める
         let background: Color =
-            plan.block(at: slot).map { TaskTint.color(for: $0.taskId).opacity(0.3) }
+            plan.block(at: slot).map { TaskTint.color(for: $0.taskId, in: plan).opacity(0.3) }
             ?? (planner.isBusy(slot) ? Color.primary.opacity(0.28) : Color.primary.opacity(isPast ? 0.04 : 0.08))
 
         return ZStack {
@@ -117,7 +122,7 @@ struct DayStripView: View {
             if let worked {
                 // 15 分のうちどれだけ作業したかを濃さで出す（少しでもやったら見えるよう下限を置く）
                 RoundedRectangle(cornerRadius: 1)
-                    .fill(TaskTint.color(for: worked.taskId)
+                    .fill(TaskTint.color(for: worked.taskId, in: plan)
                         .opacity(0.35 + 0.65 * min(1, Double(worked.seconds) / 900)))
             }
             if isNow {
@@ -177,10 +182,19 @@ struct DayPlannerPanel: View {
         .layoutPriority(1)
     }
 
+    private var plan: DayPlan { planner.shownPlan }
+    private var isToday: Bool { planner.viewingDay == nil }
+    private var visibleRange: Range<Int> { planner.visibleSlots(for: plan, isToday: isToday) }
+
     private var content: some View {
         VStack(spacing: 0) {
             header
             Divider()
+            if isToday {
+                leftoverBar
+            } else {
+                pastSummary
+            }
             // 開いた瞬間から前回の位置で出す。開いてから scrollTo すると先頭から動いて見え、
             // scrollPosition(id:) の初期値は（Lazy でないスタックでは）効かないので、
             // 初期位置は defaultScrollAnchor で決める。scrollPosition は位置を覚えるためだけに使う
@@ -192,44 +206,119 @@ struct DayPlannerPanel: View {
                 .defaultScrollAnchor(initialAnchor(viewportHeight: geo.size.height))
                 .scrollPosition(id: $topSlot, anchor: .top)
                 .onChange(of: topSlot) { _, slot in
-                    if let slot { planner.panelTopSlot = slot }
+                    // 過去の日を見ている間の位置は、今日の位置として覚えない
+                    if let slot, isToday { planner.panelTopSlot = slot }
                 }
             }
+            .id(plan.day)
+        }
+    }
+
+    /// 前の日の残りを今日へ移す提案。今日の計画をまだ立てていないときだけ出す
+    @ViewBuilder
+    private var leftoverBar: some View {
+        let count = plan.blocks.isEmpty ? planner.leftovers(tasks: taskListVM.taskList.tasks).count : 0
+        if count > 0 {
+            Button {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    _ = planner.placeLeftovers(tasks: taskListVM.taskList.tasks)
+                }
+            } label: {
+                Label(String(localized: "planner.leftovers \(count)"), systemImage: "arrow.uturn.forward")
+                    .font(.system(size: 11, weight: .medium))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundColor(.accentColor)
+            .background(Color.accentColor.opacity(0.1))
+            Divider()
+        }
+    }
+
+    private var pastSummary: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(planner.summary(of: plan))
+                    .font(.system(size: 10))
+                    .foregroundColor(.secondary)
+                Spacer()
+                Button(String(localized: "planner.backToToday")) { planner.showToday() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(.accentColor)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            Divider()
         }
     }
 
     /// initialTopSlot が一番上に来る anchor。anchor の y は「スクロールできる量のうちどこか」の割合
     private func initialAnchor(viewportHeight: CGFloat) -> UnitPoint {
-        let range = planner.visibleSlots
+        let range = visibleRange
         let contentHeight = CGFloat(range.count) * Self.rowHeight + Self.verticalPadding * 2
         let scrollable = contentHeight - viewportHeight
         guard scrollable > 0 else { return .top }
-        let offset = CGFloat(initialTopSlot - range.lowerBound) * Self.rowHeight
+        let top = isToday ? initialTopSlot : range.lowerBound
+        let offset = CGFloat(top - range.lowerBound) * Self.rowHeight
         return UnitPoint(x: 0, y: min(1, max(0, offset / scrollable)))
     }
 
     private var header: some View {
         HStack {
-            Text(String(localized: "planner.title"))
+            Text(isToday ? String(localized: "planner.title") : dayLabel)
                 .font(.system(size: 12, weight: .semibold))
-            Text(planner.plan.day)
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundColor(.secondary)
-            Spacer()
+                .lineLimit(1)
+            if isToday {
+                Text(dayLabel)
+                    .font(.system(size: 11))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            dayButton("chevron.left", label: String(localized: "planner.earlier")) { planner.showEarlierDay() }
+                .disabled(!planner.hasEarlierDay)
+            dayButton("chevron.right", label: String(localized: "planner.later")) { planner.showLaterDay() }
+                .disabled(isToday)
             Button(action: onClose) {
                 Image(systemName: "sidebar.right").font(.caption)
             }
             .buttonStyle(.plain)
             .foregroundColor(.secondary)
+            .accessibilityLabel(String(localized: "planner.toggle"))
             .help(String(localized: "planner.toggle"))
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
     }
 
+    /// 「12/31(木)」のような日付
+    private var dayLabel: String {
+        guard let date = DayPlan.date(forKey: plan.day) else { return plan.day }
+        return date.formatted(.dateTime.month(.defaultDigits).day().weekday(.abbreviated))
+    }
+
+    private func dayButton(_ icon: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 10, weight: .semibold))
+                .frame(width: 16, height: 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundColor(.secondary)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
     private var timeline: some View {
-        let range = planner.visibleSlots
+        let range = visibleRange
         let height = CGFloat(range.count) * Self.rowHeight
+        let lanes = sessionLanes
+        let laneWidth = laneWidth(count: lanes.count)
+        let laneInset = CGFloat(lanes.count) * laneWidth
         return ZStack(alignment: .topLeading) {
             // 罫線と時刻
             VStack(spacing: 0) {
@@ -241,27 +330,36 @@ struct DayPlannerPanel: View {
             }
             .scrollTargetLayout()
 
-            ForEach(planner.busy) { event in
+            // 現在時刻の線は、題名を横切って読みにくくしないようブロックの下に敷く
+            if isToday { nowLine(range: range) }
+
+            // 予定は保存していないので、今日のぶんだけ
+            ForEach(isToday ? planner.busy : []) { event in
                 if range.contains(event.startSlot) || range.contains(event.endSlot - 1) {
-                    busyView(event, range: range)
+                    busyView(event, range: range).padding(.trailing, laneInset)
                 }
             }
 
-            ForEach(planner.plan.blocks) { block in
-                if let task = taskListVM.taskList.tasks.first(where: { $0.id == block.taskId }),
-                   range.contains(block.startSlot) {
-                    blockView(block, task: task, range: range)
+            ForEach(plan.blocks) { block in
+                if range.contains(block.startSlot) {
+                    blockView(
+                        block, task: taskListVM.taskList.tasks.first { $0.id == block.taskId }, range: range)
+                        .padding(.trailing, laneInset)
                 }
             }
 
-            nowLine(range: range)
+            ForEach(lanes.items, id: \.session.id) { item in
+                sessionLane(item.session, lane: item.lane, width: laneWidth, range: range)
+            }
 
-            if planner.plan.blocks.isEmpty {
+            if isToday, plan.blocks.isEmpty {
                 Text(String(localized: "planner.empty"))
                     .font(.caption)
                     .foregroundColor(.secondary.opacity(0.7))
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: .infinity)
+                    .padding(.leading, Self.labelWidth)
+                    .padding(.trailing, laneInset)
                     .padding(.top, CGFloat(max(0, planner.currentSlot - range.lowerBound)) * Self.rowHeight + 24)
                     .allowsHitTesting(false)
             }
@@ -270,19 +368,19 @@ struct DayPlannerPanel: View {
         .padding(.horizontal, 8)
         .background(isDropTargeted ? Color.accentColor.opacity(0.06) : Color.clear)
         .dropDestination(for: String.self) { ids, location in
-            guard let taskId = ids.first,
-                  taskListVM.taskList.tasks.contains(where: { $0.id == taskId }) else { return false }
-            return planner.place(taskId: taskId, at: slot(at: location.y, range: range))
+            guard isToday, let taskId = ids.first,
+                  let task = taskListVM.taskList.tasks.first(where: { $0.id == taskId }) else { return false }
+            return planner.place(taskId: taskId, title: task.title, at: slot(at: location.y, range: range))
         } isTargeted: { isDropTargeted = $0 }
     }
 
     private func gridRow(_ slot: Int) -> some View {
         let isHour = slot % 4 == 0
-        let workedSeconds = planner.plan.worked[slot]?.values.reduce(0, +) ?? 0
+        let isPast = isToday && slot < planner.currentSlot
         return HStack(spacing: 4) {
             Text(isHour ? DayPlan.label(for: slot) : "")
                 .font(.system(size: 9, design: .monospaced))
-                .foregroundColor(.secondary.opacity(slot < planner.currentSlot ? 0.4 : 0.8))
+                .foregroundColor(.secondary.opacity(isPast ? 0.5 : 0.9))
                 .frame(width: Self.labelWidth - 4, alignment: .trailing)
             // 実績: マスの左端に、作業した割合だけ伸びる細い棒
             GeometryReader { geo in
@@ -292,23 +390,26 @@ struct DayPlannerPanel: View {
                         .frame(height: 0.5)
                     Spacer(minLength: 0)
                 }
-                if let worked = planner.plan.dominantTask(at: slot) {
+                if let worked = plan.dominantTask(at: slot) {
                     Capsule()
-                        .fill(TaskTint.color(for: worked.taskId))
-                        .frame(width: 3, height: max(2, geo.size.height * min(1, Double(workedSeconds) / 900)))
+                        .fill(TaskTint.color(for: worked.taskId, in: plan))
+                        .frame(width: 3, height: max(2, geo.size.height * min(1, Double(worked.seconds) / 900)))
                         .offset(y: 1)
                 }
             }
         }
     }
 
-    private func blockView(_ block: TimeBlock, task: TodoTask, range: Range<Int>) -> some View {
-        let tint = TaskTint.color(for: task.id)
+    private func blockView(_ block: TimeBlock, task: TodoTask?, range: Range<Int>) -> some View {
+        let tint = TaskTint.color(for: block.taskId, in: plan)
+        // 今日のブロックは今のタスクの状態を、過去の日はその日の終わりの状態を出す
+        let isDone = isToday ? (task?.isCompleted ?? block.isDone ?? false) : (block.isDone ?? task?.isCompleted ?? false)
+        let title = task?.title ?? block.title ?? "—"
         let baseHeight = CGFloat(block.length) * Self.rowHeight
         let height = max(Self.rowHeight, baseHeight + (resizeOffset[block.id] ?? 0)) - 2
         let drag = dragOffset[block.id] ?? .zero
         let y = CGFloat(block.startSlot - range.lowerBound) * Self.rowHeight + 1 + drag.height
-        let isCurrent = taskListVM.currentTask?.id == task.id
+        let isCurrent = isToday && taskListVM.currentTask?.id == block.taskId
         let willDiscard = abs(drag.width) > Self.discardDistance
 
         return VStack(alignment: .leading, spacing: 0) {
@@ -316,9 +417,9 @@ struct DayPlannerPanel: View {
                 if isCurrent {
                     Image(systemName: "play.fill").font(.system(size: 7))
                 }
-                Text(task.title)
+                Text(title)
                     .font(.system(size: 10, weight: .medium))
-                    .strikethrough(task.isCompleted)
+                    .strikethrough(isDone)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 Text(DayPlanFormat.duration(seconds: block.length * DayPlan.slotMinutes * 60))
@@ -356,7 +457,7 @@ struct DayPlannerPanel: View {
         .frame(height: height)
         .background(
             RoundedRectangle(cornerRadius: 4)
-                .fill(tint.opacity(task.isCompleted ? 0.12 : 0.25))
+                .fill(tint.opacity(isDone ? 0.12 : 0.25))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 4)
@@ -370,7 +471,7 @@ struct DayPlannerPanel: View {
             }
         }
         .opacity(willDiscard ? 0.45 : 1)
-        .foregroundColor(task.isCompleted ? .secondary : .primary)
+        .foregroundColor(isDone ? .secondary : .primary)
         .padding(.leading, Self.labelWidth + 4)
         .offset(x: drag.width, y: y)
         .zIndex(dragOffset[block.id] == nil ? 0 : 1)
@@ -388,15 +489,91 @@ struct DayPlannerPanel: View {
                     planner.move(blockId: block.id, to: block.startSlot + delta)
                 }
         )
-        .onTapGesture { taskListVM.selectTask(id: task.id) }
+        .onTapGesture { taskListVM.selectTask(id: block.taskId) }
         .contextMenu {
-            if !task.isCompleted {
-                Button(String(localized: "planner.startNow")) { taskListVM.selectTask(id: task.id) }
+            if !isDone {
+                Button(String(localized: "planner.startNow")) { taskListVM.selectTask(id: block.taskId) }
             }
             Button(String(localized: "planner.remove"), role: .destructive) {
                 planner.remove(blockId: block.id)
             }
         }
+        .allowsHitTesting(isToday)  // 過去の日は見るだけ
+        .accessibilityElement(children: .combine)
+    }
+
+    private static let laneWidth: CGFloat = 14
+
+    private static let maxLanes = 5
+    /// 計画も予定も無い日に、作業名を読めるよう広げる幅（左側はタスクを置く場所として空けておく）
+    private static let wideLanesWidth: CGFloat = 104
+
+    private func laneWidth(count: Int) -> CGFloat {
+        guard count > 0, plan.blocks.isEmpty, !isToday || planner.busy.isEmpty else { return Self.laneWidth }
+        return max(Self.laneWidth, Self.wideLanesWidth / CGFloat(count))
+    }
+
+    /// 自動記録を、重なるものが横に並ぶように列へ割り当てる。
+    /// 列が増えて計画が読めなくならないよう、長いものから入れ、入りきらないものは一覧だけに出す
+    private var sessionLanes: (items: [(session: AppSession, lane: Int)], count: Int) {
+        var lanes: [[TimeSpan]] = []
+        var items: [(session: AppSession, lane: Int)] = []
+        for session in (plan.sessions ?? []).filter({ $0.seconds >= DayPlanner.minimumShownSeconds })
+            .sorted(by: { ($0.seconds, $1.id) > ($1.seconds, $0.id) }) {
+            let span = session.span
+            let free = lanes.firstIndex { $0.allSatisfy { $0.end <= span.start || span.end <= $0.start } }
+            guard let lane = free ?? (lanes.count < Self.maxLanes ? lanes.count : nil) else { continue }
+            if lane == lanes.count { lanes.append([]) }
+            lanes[lane].append(span)
+            items.append((session, lane))
+        }
+        return (items, lanes.count)
+    }
+
+    /// 自動記録の 1 本。色は振り分け先のタスク、灰色はまだ選んでいないもの。押すと選び直せる
+    private func sessionLane(_ session: AppSession, lane: Int, width: CGFloat, range: Range<Int>) -> some View {
+        let unit = Double(DayPlan.slotMinutes * 60)
+        let dayStart = Calendar.current.startOfDay(for: session.span.start)
+        let top = session.span.start.timeIntervalSince(dayStart) / unit - Double(range.lowerBound)
+        let height = max(12, CGFloat(Double(session.seconds) / unit) * Self.rowHeight - 1)
+        let colors = session.taskIds.map { TaskTint.color(for: $0, in: plan) }
+        let isWide = width >= 44
+        return SessionButton(sessions: [session], planner: planner, taskListVM: taskListVM) {
+            VStack(spacing: 0) {
+                ForEach(Array((colors.isEmpty ? [Color.gray] : colors).enumerated()), id: \.offset) {
+                    $0.element.opacity(isWide ? 0.3 : colors.isEmpty ? 0.4 : 1)
+                }
+            }
+            .frame(width: width - 2, height: height)
+            .overlay(alignment: .topLeading) {
+                // 幅が足りないときは、名前が途中で折れないようアイコンの下に置く
+                let layout = width < 70
+                    ? AnyLayout(VStackLayout(alignment: .leading, spacing: 1)) : AnyLayout(HStackLayout(alignment: .top, spacing: 3))
+                layout {
+                    AppIconView(appId: session.appId).frame(width: 11, height: 11)
+                    if isWide {
+                        Text(session.name)
+                            .font(.system(size: 9))
+                            .foregroundColor(.primary)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+                .padding(.leading, isWide ? 2 : 0.5)
+                .padding(.top, isWide ? 1 : 0)
+                .frame(width: width - 2, height: height, alignment: .topLeading)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 3))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.trailing, CGFloat(lane) * width)
+        .offset(y: CGFloat(top) * Self.rowHeight)
+        .zIndex(2)
+        .help(AppSessionText.summary(session, tasks: taskListVM.taskList.tasks, remembered: plan.titles))
+        .accessibilityLabel(AppSessionText.summary(session, tasks: taskListVM.taskList.tasks, remembered: plan.titles))
     }
 
     /// カレンダーの予定。計画は置けない時間なので斜線で「埋まっている」と見せる
@@ -427,7 +604,7 @@ struct DayPlannerPanel: View {
         )
         .padding(.leading, Self.labelWidth + 4)
         .offset(y: CGFloat(start - range.lowerBound) * Self.rowHeight + 1)
-        .allowsHitTesting(false)
+        .contentShape(Rectangle())
         .help(event.title)
     }
 
@@ -529,9 +706,12 @@ struct PlannerCalendarSettings: View {
                 }
             }
             HStack {
-                TextField(String(localized: "settings.planner.ics.placeholder"), text: $newURL)
+                TextField(
+                    "", text: $newURL,
+                    prompt: Text(String(localized: "settings.planner.ics.placeholder")))
+                    .labelsHidden()
+                    .accessibilityLabel(String(localized: "settings.planner.ics.placeholder"))
                     .textFieldStyle(.roundedBorder)
-                    .font(.caption)
                     .onSubmit(addURL)
                 Button(String(localized: "settings.planner.ics.add"), action: addURL)
                     .disabled(!isValidURL(newURL))
