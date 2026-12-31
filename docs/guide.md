@@ -86,34 +86,7 @@ Everything Tomado does, in detail.
 
 You can change every length in Settings.
 
-### Where the numbers come from
-
-We found no study showing that one length is best. Here is what research does say, including the parts that do not favor a timer.
-
-**Short breaks help you feel better.** A meta-analysis of breaks of up to 10 minutes found small gains in energy and small drops in fatigue. It found no clear overall gain in performance (Albulescu et al., 2022).
-
-**Studies disagree on whether a timer beats choosing your own breaks.** Three experiments with university students compared the two:
-
-| Study | Fixed breaks | How students felt | Work done or test score |
-|---|---|---|---|
-| Biwer et al. (2023), 87 students | 12 + 3 or 24 + 6 min | Better with fixed breaks: less tired and distracted, more focused and motivated | No clear difference |
-| Smits et al. (2025), 94 students | 25 + 5 min | Similar overall, but fatigue rose and motivation fell faster with fixed breaks | No clear difference |
-| Göksu et al. (2026), 176 students | 12 + 3 min | Better with self-chosen breaks: more energy, focus and motivation, less distraction | No clear difference |
-
-**Where 🐇 and 🐢 come from**
-
-- **12 + 3 minutes** is a schedule tested in two of these experiments. In the 2026 one, many students found the breaks too frequent and too short.
-- **35 + 10 minutes** is a schedule Ogut (2025) suggests for studying anatomy, in a review of the Pomodoro Technique. The review did not test it.
-
-So treat both as starting points. If 🐇 keeps interrupting you, switch to 🐢 or set a longer time.
-
-**References**
-
-- Albulescu, P., Macsinga, I., Rusu, A., Sulea, C., Bodnaru, A., & Tulbure, B. T. (2022). "Give me a break!" A systematic review and meta-analysis on the efficacy of micro-breaks for increasing well-being and performance. *PLOS ONE*, 17(8), e0272460. https://doi.org/10.1371/journal.pone.0272460
-- Biwer, F., Wiradhany, W., oude Egbrink, M. G. A., & de Bruin, A. B. H. (2023). Understanding effort regulation: Comparing 'Pomodoro' breaks and self-regulated breaks. *British Journal of Educational Psychology*, 93(S2), 353–367. https://doi.org/10.1111/bjep.12593
-- Göksu, A., Wiradhany, W., & de Bruin, A. B. H. (2026). When to take a break: Comparing effects of systematic short (Pomodoro) and self-regulated breaks on subjective experience and actual learning. *Behavioral Sciences*, 16(7), 1158. https://doi.org/10.3390/bs16071158
-- Ogut, E. (2025). Assessing the efficacy of the Pomodoro technique in enhancing anatomy lesson retention during study sessions: A scoping review. *BMC Medical Education*, 25(1), 1440. https://doi.org/10.1186/s12909-025-08001-0
-- Smits, E. J. C., Wenzel, N., & de Bruin, A. (2025). Investigating the effectiveness of self-regulated, Pomodoro, and Flowtime break-taking techniques among students. *Behavioral Sciences*, 15(7), 861. https://doi.org/10.3390/bs15070861
+Both are starting points. If 🐇 keeps interrupting you, switch to 🐢 or set a longer time.
 
 ## Timetable Mode (⌘⇧K)
 

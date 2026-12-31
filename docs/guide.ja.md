@@ -86,34 +86,7 @@ Tomado の機能と仕様を、細かいところまでまとめています。
 
 長さはどれも設定で変えられます。
 
-### この長さにした理由
-
-いちばん良い長さを示した研究は、まだ見つかっていません。タイマーに不利な結果も含めて、分かっていることを書いておきます。
-
-**短い休憩をとると、気分は少し良くなります。** 10 分以内の休憩を調べた研究をまとめて分析すると、活力が少し上がり、疲労が少し減っていました。作業の成績が全体として上がるとは言えませんでした（Albulescu et al., 2022）。
-
-**タイマーで休むのと、自分で決めて休むのとでは、どちらが良いか結果が分かれています。** 大学生で比べた実験が 3 つあります。
-
-| 研究 | 決まった間隔 | 学習中の気分 | 課題の進み・テストの点 |
-|---|---|---|---|
-| Biwer et al. (2023)、87 人 | 12 分 + 3 分、24 分 + 6 分 | 決まった間隔のほうが良い（疲れと気の散りが少なく、集中とやる気が高い） | はっきりした差なし |
-| Smits et al. (2025)、94 人 | 25 分 + 5 分 | 全体では同じくらい。ただし決まった間隔のほうが、疲れが早く増え、やる気が早く下がった | はっきりした差なし |
-| Göksu et al. (2026)、176 人 | 12 分 + 3 分 | 自分で決めるほうが良い（元気、集中、やる気が高く、気の散りが少ない） | はっきりした差なし |
-
-**🐇 と 🐢 の長さの出どころ**
-
-- **12 分 + 3 分**: 上の実験のうち 2 つで使われた間隔です。2026 年の実験では、休憩が多すぎる、短すぎると感じた学生も多くいました。
-- **35 分 + 10 分**: Ogut (2025) が、ポモドーロ・テクニックの文献レビューの中で、解剖学の学習向けに提案している間隔です。効果を試した結果ではありません。
-
-どちらも出発点と考えてください。🐇 で集中が途切れるなら、🐢 に変えるか、時間を長くしてください。
-
-**参考文献**
-
-- Albulescu, P., Macsinga, I., Rusu, A., Sulea, C., Bodnaru, A., & Tulbure, B. T. (2022). "Give me a break!" A systematic review and meta-analysis on the efficacy of micro-breaks for increasing well-being and performance. *PLOS ONE*, 17(8), e0272460. https://doi.org/10.1371/journal.pone.0272460
-- Biwer, F., Wiradhany, W., oude Egbrink, M. G. A., & de Bruin, A. B. H. (2023). Understanding effort regulation: Comparing 'Pomodoro' breaks and self-regulated breaks. *British Journal of Educational Psychology*, 93(S2), 353–367. https://doi.org/10.1111/bjep.12593
-- Göksu, A., Wiradhany, W., & de Bruin, A. B. H. (2026). When to take a break: Comparing effects of systematic short (Pomodoro) and self-regulated breaks on subjective experience and actual learning. *Behavioral Sciences*, 16(7), 1158. https://doi.org/10.3390/bs16071158
-- Ogut, E. (2025). Assessing the efficacy of the Pomodoro technique in enhancing anatomy lesson retention during study sessions: A scoping review. *BMC Medical Education*, 25(1), 1440. https://doi.org/10.1186/s12909-025-08001-0
-- Smits, E. J. C., Wenzel, N., & de Bruin, A. (2025). Investigating the effectiveness of self-regulated, Pomodoro, and Flowtime break-taking techniques among students. *Behavioral Sciences*, 15(7), 861. https://doi.org/10.3390/bs15070861
+どちらも出発点です。🐇 で集中が途切れるなら、🐢 に変えるか、時間を長くしてください。
 
 ## 時間割モード (⌘⇧K)
 

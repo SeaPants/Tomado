@@ -55,7 +55,7 @@ Free and open source. Needs macOS 14 or later. No account.
 
 ## Also inside
 
-- **Two rhythms.** 🐇 12 minutes to get going, 🐢 35 minutes to go deep, or any length you like. [Where the numbers come from](docs/guide.md#timer-presets)
+- **Two rhythms.** 🐇 12 minutes to get going, 🐢 35 minutes to go deep, or any length you like.
 - **Class timetable mode.** Give Tomado your periods, and the clock decides when to focus and when to rest. [How it works](docs/guide.md#timetable-mode-k)
 - **Quiet in calls.** While an app uses the microphone, Tomado makes no sound and never covers the screen.
 - **Markdown in and out.** Paste a checklist to import it, and copy your list back out.
