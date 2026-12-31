@@ -380,6 +380,8 @@ struct FocusedMainView: View {
 
             Divider()
 
+            UpdateNotice()
+
             footerSection
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
@@ -402,6 +404,7 @@ struct FocusedMainView: View {
         case .toggleTimetable: toggleTimetableMode()
         case .complete: completeCurrentTask()
         case .postpone: postponeCurrentTask()
+        case .addToPlan: if let task = taskListVM.currentTask { addToPlan(task) }
         case .switchToPlanned: acceptPlanSuggestion()
         case .cycleSort: toggleSort()
         case .importTasks: performImport()
@@ -431,6 +434,14 @@ struct FocusedMainView: View {
         timer.resetCycle()
         if canRestore { taskListVM.registerUndo { [timer] in timer.restore(before) } }
         showToast(canRestore ? String(localized: "toast.resetUndoable") : String(localized: "toast.reset"))
+    }
+
+    private func addToPlan(_ task: TodoTask) {
+        planner.showToday()
+        guard let slot = planner.placeNext(taskId: task.id, title: task.title) else {
+            return showToast(String(localized: "toast.planFull"))
+        }
+        showToast(String(localized: "toast.planned \(DayPlanFormat.time(slot: slot))"))
     }
 
     private func performExport() {
@@ -592,6 +603,7 @@ struct FocusedMainView: View {
                             .foregroundColor(.primary.opacity(0.6))
                             .contentShape(Rectangle())
                             .onTapGesture { toggleTimer() }
+                            .accessibilityLabel(timerAccessibilityLabel)
                             .accessibilityAddTraits(.isButton)
                         Text(TomadoFormat.phase(timer))
                             .font(.system(size: 9, weight: .medium))
@@ -606,6 +618,11 @@ struct FocusedMainView: View {
             }
         }
         .padding(.horizontal, 12)
+    }
+
+    /// 「12:00」だけだと時刻に聞こえるので、残り時間だと分かるように読み上げる
+    private var timerAccessibilityLabel: String {
+        String(localized: "timer.remaining \(timer.remainingSeconds / 60) \(timer.remainingSeconds % 60)")
     }
 
     private var timerDisplay: some View {
@@ -624,6 +641,7 @@ struct FocusedMainView: View {
                 .minimumScaleFactor(0.6)
                 .contentShape(Rectangle())
                 .onTapGesture { toggleTimer() }
+                .accessibilityLabel(timerAccessibilityLabel)
                 .accessibilityAddTraits(.isButton)
 
             Text(TomadoFormat.phase(timer))
@@ -808,11 +826,15 @@ struct FocusedMainView: View {
             flashButton("timerPreset")
             toggleTimerPreset()
         }) {
-            Image(systemName: icon)
-                .font(.caption)
+            HStack(spacing: 4) {
+                Image(systemName: icon).foregroundColor(color)
+                Text(String(localized: "footer.minutes \(timerPreset == .shortFocus ? shortFocusWork : deepFocusWork)"))
+                    .foregroundColor(.secondary)
+            }
+            .font(.caption)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .foregroundColor(color)
         .scaleEffect(isPressed ? 1.3 : 1.0)
         .animation(.easeOut(duration: 0.1), value: isPressed)
         .help(String(localized: "tooltip.timerPreset"))
@@ -879,9 +901,13 @@ struct FocusedMainView: View {
 
     private func plannerToggleButton() -> some View {
         Button(action: togglePlanner) {
-            Image(systemName: "calendar.day.timeline.left")
-                .font(.caption)
-                .foregroundColor(plannerVisible ? .accentColor : .secondary)
+            HStack(spacing: 4) {
+                Image(systemName: "calendar.day.timeline.left")
+                Text(String(localized: "settings.planner.tab"))
+            }
+            .font(.caption)
+            .foregroundColor(plannerVisible ? .accentColor : .secondary)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .help(String(localized: "planner.toggle"))
@@ -1397,6 +1423,7 @@ struct FocusedMainView: View {
             dueMenu(for: task)
             notesMenuItem(for: task)
             Button(String(localized: "button.addSubtask")) { beginNewSubtask(under: task) }
+            Button(String(localized: "menu.addToPlan")) { addToPlan(task) }
             duplicateMenuItem(for: task)
             Divider()
             if !task.isRoot {
@@ -1694,6 +1721,14 @@ struct FocusedMainView: View {
                 Label(String(localized: "menu.export"), systemImage: "square.and.arrow.up")
             }
             .disabled(taskListVM.taskList.tasks.isEmpty)
+
+            Divider()
+
+            Button {
+                ShortcutsWindowController.shared.show()
+            } label: {
+                Label(String(localized: "shortcuts.title"), systemImage: "keyboard")
+            }
 
             Divider()
 

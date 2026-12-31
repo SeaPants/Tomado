@@ -351,6 +351,7 @@ struct GeneralSettingsTab: View {
     @AppStorage("importAllowListFormat") private var allowList = false
     @AppStorage("indentStyle") private var indentStyle = "spaces"
     @AppStorage("indentSpaces") private var indentSpaces = 2
+    @AppStorage(UpdateChecker.enabledKey) private var checkForUpdates = true
     @AppStorage("appLanguage") private var language = "system"
     @State private var languageChanged = false
 
@@ -410,9 +411,13 @@ struct GeneralSettingsTab: View {
                     languageChanged = true
                 }
                 if languageChanged { HelpText(String(localized: "settings.language.restart")) }
+                Toggle(isOn: $checkForUpdates) {
+                    Text(String(localized: "settings.updates"))
+                    Text(String(localized: "settings.updates.help"))
+                }
             }
         }
         .formStyle(.grouped)
-        .frame(width: settingsWidth, height: 600)
+        .frame(width: settingsWidth, height: 650)
     }
 }

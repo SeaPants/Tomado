@@ -493,6 +493,13 @@ struct DayPlannerPanel: View {
         .contextMenu {
             if !isDone {
                 Button(String(localized: "planner.startNow")) { taskListVM.selectTask(id: block.taskId) }
+                Divider()
+                Button(String(localized: "planner.moveEarlier")) { planner.move(blockId: block.id, to: block.startSlot - 1) }
+                Button(String(localized: "planner.moveLater")) { planner.move(blockId: block.id, to: block.startSlot + 1) }
+                Button(String(localized: "planner.longer")) { planner.resize(blockId: block.id, to: block.length + 1) }
+                Button(String(localized: "planner.shorter")) { planner.resize(blockId: block.id, to: block.length - 1) }
+                    .disabled(block.length <= 1)
+                Divider()
             }
             Button(String(localized: "planner.remove"), role: .destructive) {
                 planner.remove(blockId: block.id)

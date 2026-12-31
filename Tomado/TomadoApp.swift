@@ -22,6 +22,8 @@ public struct TomadoApp: App {
 final class TomadoAppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
     static private(set) weak var shared: TomadoAppDelegate?
 
+    /// ほかのどれよりも先に、以前の識別子で保存したデータを写しておく
+    private let legacyData: Void = LegacyData.migrateIfNeeded()
     let pomodoroTimer = PomodoroTimer()
     let taskListViewModel = TaskListViewModel()
     let dayPlanner = DayPlanner()
@@ -73,6 +75,28 @@ final class TomadoAppDelegate: NSObject, NSApplicationDelegate, ObservableObject
         applyStatusBar()
         GlobalShortcuts.shared.apply()
         arrowKeys.start()
+        UpdateChecker.shared.start()
+        if LegacyData.outcome == .unreadable {
+            askAboutUnreadableData()
+        } else {
+            WelcomeWindowController.shared.showOnFirstLaunch(hasTasks: !taskListViewModel.taskList.tasks.isEmpty)
+        }
+    }
+
+    /// 以前のデータがあるのに読めなかったとき。黙って空の画面で始めると、消えたように見える
+    private func askAboutUnreadableData() {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "legacy.title")
+        alert.informativeText = String(localized: "legacy.message")
+        alert.addButton(withTitle: String(localized: "legacy.retry"))
+        alert.addButton(withTitle: String(localized: "legacy.fresh"))
+        guard alert.runModal() == .alertFirstButtonReturn else { return LegacyData.finish() }
+        LegacyData.retryOnNextLaunch()
+        let options = NSWorkspace.OpenConfiguration()
+        options.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: options) { _, _ in
+            DispatchQueue.main.async { NSApp.terminate(nil) }
+        }
     }
 
     func applyStatusBar() { statusBar.apply() }
@@ -99,7 +123,12 @@ final class TomadoAppDelegate: NSObject, NSApplicationDelegate, ObservableObject
     private func applyPresetDurationsOnFirstLaunch() {
         let defaults = UserDefaults.standard
         guard defaults.object(forKey: "pomodoro_work_duration") == nil else { return }
+        applyPresetDurations()
+    }
 
+    /// いま選んでいるプリセットの時間をタイマーに入れる
+    func applyPresetDurations() {
+        let defaults = UserDefaults.standard
         let preset = defaults.string(forKey: "timerPreset") ?? "shortFocus"
         func minutes(_ key: String, _ fallback: Int) -> Int {
             defaults.object(forKey: key) as? Int ?? fallback
@@ -108,7 +137,7 @@ final class TomadoAppDelegate: NSObject, NSApplicationDelegate, ObservableObject
             ? (minutes("deepFocusWork", 35), minutes("deepFocusBreak", 10), minutes("deepFocusLongBreak", 30))
             : (minutes("shortFocusWork", 12), minutes("shortFocusBreak", 3), minutes("shortFocusLongBreak", 15))
 
-        pomodoroTimer.updateSettings(
+        pomodoroTimer.applyDurations(
             workMinutes: work,
             breakMinutes: breakMin,
             longBreakMinutes: longBreak,

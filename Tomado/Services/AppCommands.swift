@@ -5,7 +5,7 @@ import SwiftUI
 /// メニュー・ショートカット・メニューバーから出せる操作
 enum AppCommand {
     case toggleTimer, skip, reset, togglePreset, toggleTimetable
-    case complete, postpone, switchToPlanned, cycleSort, importTasks, exportTasks, clearCompleted, clearAll
+    case complete, postpone, addToPlan, switchToPlanned, cycleSort, importTasks, exportTasks, clearCompleted, clearAll
     case toggleViewMode, togglePlanner, toggleTopmost
     case selectPrevious, selectNext
 }
@@ -76,6 +76,19 @@ struct TomadoCommands: Commands {
             Button(String(localized: "menu.settings")) { SettingsWindowController.shared.show() }
                 .keyboardShortcut(",", modifiers: .command)
         }
+        CommandGroup(after: .appInfo) {
+            Button(String(localized: "menu.checkUpdates")) { Task { await UpdateChecker.shared.checkNow() } }
+        }
+        CommandGroup(replacing: .help) {
+            Button(String(localized: "shortcuts.title")) { ShortcutsWindowController.shared.show() }
+                .keyboardShortcut("/", modifiers: .command)
+            Button(String(localized: "menu.welcome")) { WelcomeWindowController.shared.show() }
+            Divider()
+            Link(String(localized: "menu.website"), destination: URL(string: "https://github.com/SeaPants/Tomado")!)
+            Link(
+                String(localized: "menu.reportIssue"),
+                destination: URL(string: "https://github.com/SeaPants/Tomado/issues/new")!)
+        }
         CommandGroup(replacing: .undoRedo) {
             Button(String(localized: "menu.undo")) { CommandHub.shared.undo() }
                 .keyboardShortcut("z", modifiers: .command)
@@ -97,6 +110,7 @@ struct TomadoCommands: Commands {
         CommandMenu(String(localized: "settings.tasks")) {
             item("menu.complete", .complete).keyboardShortcut("d", modifiers: .command)
             item("menu.postpone", .postpone).keyboardShortcut("l", modifiers: .command)
+            item("menu.addToPlan", .addToPlan)
             item("menu.switchToPlanned", .switchToPlanned).keyboardShortcut("j", modifiers: .command)
             Button(String(localized: "menu.quickCapture")) { QuickCaptureController.shared.show() }
                 .keyboardShortcut("i", modifiers: [.command, .shift])

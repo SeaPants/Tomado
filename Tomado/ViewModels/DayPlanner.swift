@@ -529,6 +529,15 @@ public final class DayPlanner: ObservableObject {
         return true
     }
 
+    /// 今から先で最初に空いているマスに置く。ドラッグを使わずに計画に入れるための道
+    /// - Returns: 置いたマス（空きが無ければ nil）
+    @discardableResult
+    public func placeNext(taskId: String, title: String? = nil) -> Int? {
+        let slot = (currentSlot..<DayPlan.slotsPerDay).first { !isBusy($0) && plan.block(at: $0) == nil }
+        guard let slot, place(taskId: taskId, title: title, at: slot) else { return nil }
+        return slot
+    }
+
     /// ブロックを別の開始マスへ動かす。他のブロックと重なるなら動かさない
     public func move(blockId: String, to startSlot: Int) {
         guard let index = plan.blocks.firstIndex(where: { $0.id == blockId }) else { return }

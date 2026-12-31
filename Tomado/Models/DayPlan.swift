@@ -250,6 +250,9 @@ public struct DayPlan: Codable, Equatable, Sendable {
 }
 
 public enum DayPlanFormat {
+    /// マスの始まりの時刻
+    static func time(slot: Int) -> String { String(format: "%d:%02d", slot / 4, slot % 4 * 15) }
+
     /// 秒数を "1:20" / "45m" のような短い表記にする
     public static func duration(seconds: Int) -> String {
         let minutes = seconds / 60
