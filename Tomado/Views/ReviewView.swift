@@ -54,7 +54,8 @@ struct ReviewItem: Identifiable {
         let sorted = seconds.filter { $0.value >= 60 }.map { id, value in
             ReviewItem(id: id, title: titles[id] ?? String(localized: "review.deletedTask"), seconds: value)
         }
-        let unsorted = Dictionary(grouping: plans.flatMap { $0.sessions ?? [] }.filter { $0.taskIds.isEmpty }, by: \.key)
+        let waiting: [AppSession] = plans.flatMap { $0.sessions ?? [] }.filter { $0.taskIds.isEmpty }
+        let unsorted: [ReviewItem] = Dictionary(grouping: waiting, by: \.key)
             .map { key, sessions in
                 ReviewItem(
                     id: "app:" + key, title: sessions[0].name, seconds: sessions.reduce(0) { $0 + $1.seconds },

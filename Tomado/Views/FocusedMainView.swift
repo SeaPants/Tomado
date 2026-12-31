@@ -158,6 +158,13 @@ struct FocusedMainView: View {
     }
 
     var body: some View {
+        withTaskAlerts
+            .overlay(alignment: .top) { toastOverlay }
+            .animation(.easeInOut(duration: 0.2), value: toastMessage)
+    }
+
+    // 修飾子を 1 つの式に並べると、環境によっては型の判定が時間切れになる。役割ごとに分ける
+    private var framedLayout: some View {
         HStack(spacing: 0) {
             standardLayout
                 .frame(minWidth: frozenMainWidth ?? 320, maxWidth: frozenMainWidth ?? .infinity)
@@ -171,6 +178,10 @@ struct FocusedMainView: View {
         .frame(minHeight: 480, maxHeight: .infinity)
         .background(Color(NSColor.windowBackgroundColor))
         .animation(.easeInOut(duration: 0.25), value: timer.currentPhase)
+    }
+
+    private var withTimerEvents: some View {
+        framedLayout
         .onAppear {
             reservesPlannerWidth = plannerVisible
             isInputFocused = true
@@ -199,6 +210,10 @@ struct FocusedMainView: View {
             applyWindowLevel()
             updateBreakLock()
         }
+    }
+
+    private var withCommandsAndSheets: some View {
+        withTimerEvents
         .onReceive(CommandHub.shared.commands) { handle($0) }
         .onReceive(CommandHub.shared.toasts) { showToast($0) }
         .onChange(of: taskListVM.taskList.tasks.count) { _, _ in
@@ -230,6 +245,10 @@ struct FocusedMainView: View {
                     onCancel: { editingDueTask = nil })
             }
         }
+    }
+
+    private var withClearAlerts: some View {
+        withCommandsAndSheets
         .alert(String(localized: "alert.clearCompleted.title"), isPresented: $showClearCompletedConfirm) {
             Button(String(localized: "button.cancel"), role: .cancel) {}
             Button(String(localized: "button.delete"), role: .destructive) {
@@ -248,6 +267,10 @@ struct FocusedMainView: View {
         } message: {
             Text(String(localized: "alert.clearAll.message"))
         }
+    }
+
+    private var withTaskAlerts: some View {
+        withClearAlerts
         .alert(
             String(localized: "alert.completeWithSubtasks.title"),
             isPresented: $showCompleteWithSubtasksConfirm
@@ -308,20 +331,20 @@ struct FocusedMainView: View {
         } message: {
             Text(String(localized: "alert.uncompleteWithSubtasks.message \(pendingUncompleteSubtaskCount)"))
         }
-        .overlay(alignment: .top) {
-            if let message = toastMessage {
-                Text(message)
-                    .font(.callout)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 8)
-                    .background(.ultraThinMaterial)
-                    .cornerRadius(8)
-                    .shadow(radius: 4)
-                    .padding(.top, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
+    }
+
+    @ViewBuilder private var toastOverlay: some View {
+        if let message = toastMessage {
+            Text(message)
+                .font(.callout)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial)
+                .cornerRadius(8)
+                .shadow(radius: 4)
+                .padding(.top, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
         }
-        .animation(.easeInOut(duration: 0.2), value: toastMessage)
     }
 
     // MARK: - Layouts

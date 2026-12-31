@@ -12,14 +12,14 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Logic tests
         run: sh Tests/run.sh
   build:
     runs-on: macos-26
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Release build
         run: >
           xcodebuild -project Tomado.xcodeproj -scheme Tomado -configuration Release
