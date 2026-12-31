@@ -350,11 +350,11 @@ struct FocusedMainView: View {
     // MARK: - Layouts
 
     /// タイマー帯の高さ。タスクの有無・タイトルの行数で動かさないため定数で固定する。
-    /// 実測の内容高は 236pt（1 行タイトル）/ 238pt（2 行）/ 241pt（タスク 0 件）なので、
-    /// 一番高いものに数 pt の余裕を足した値。中身はこの枠の中で上下中央に置かれる
-    private static let timerBandHeight: CGFloat = 244
+    /// タスクがあるときの内容（題名 2 行ぶんと「次にすること」の 1 行を含む）が収まる値。
+    /// 中身はこの枠の中で上下中央に置かれる
+    private static let timerBandHeight: CGFloat = 268
     /// 止まっている間の高さ。こちらも固定（変わるのは始める・止めるときだけ）
-    private static let compactBandHeight: CGFloat = 92
+    private static let compactBandHeight: CGFloat = 116
 
     private var isTimerCompact: Bool {
         compactIdleTimer && !timer.isRunning && !timer.isAwaitingReturn && taskListVM.currentTask != nil
@@ -421,6 +421,7 @@ struct FocusedMainView: View {
         guard TomadoAppDelegate.shared?.isMinimalMode != true else { return }
         switch command {
         case .toggleTimer: toggleTimer()
+        case .extend: extendWork()
         case .skip: skipPhase()
         case .reset: resetCycle()
         case .togglePreset: toggleTimerPreset()
@@ -449,6 +450,12 @@ struct FocusedMainView: View {
         guard !timer.isTimetableActive else { return }
         timer.skip()
         showToast(String(localized: "toast.skipped"))
+    }
+
+    private func extendWork() {
+        guard timer.canExtend else { return NSSound.beep() }
+        timer.extend()
+        showToast(String(localized: "toast.extended"))
     }
 
     private func resetCycle() {
@@ -518,7 +525,7 @@ struct FocusedMainView: View {
         }
         // シート表示中にロックを被せるとシートごと閉じ込めてしまうので、閉じるまで待つ
         guard editingNotesTask == nil, editingDueTask == nil else { return }
-        breakLockController.show(timer: timer, onSkip: {
+        breakLockController.show(timer: timer, taskListVM: taskListVM, onSkip: {
             // 時間割モードでは休憩を飛ばせない（壁時計が正）ので、ロックだけ下ろす
             if timer.isTimetableActive {
                 breakLockSuppressedUntil = timer.currentSegment?.end
@@ -590,8 +597,11 @@ struct FocusedMainView: View {
             .multilineTextAlignment(.center)
             // 常に 2 行ぶん確保する。1 行タイトルと 2 行タイトルで帯の高さが変わると、
             // タスクを切り替えるたびにタイマーと一覧の境目が跳ねる
-            .lineLimit(2, reservesSpace: true)
+            .lineLimit(2)
+            .frame(height: 42, alignment: .bottom)
             .padding(.horizontal, 20)
+
+            resumeNote(task).frame(maxWidth: 260)
 
             // タイマー
             timerDisplay
@@ -618,6 +628,7 @@ struct FocusedMainView: View {
                 Spacer(minLength: 0)
             }
             .opacity(completingTaskIds.contains(task.id) ? 0.5 : 1)
+            resumeNote(task)
             HStack(spacing: 10) {
                 Ticking(clock: timer.countdown) {
                     VStack(alignment: .leading, spacing: 1) {
@@ -641,6 +652,19 @@ struct FocusedMainView: View {
             }
         }
         .padding(.horizontal, 12)
+    }
+
+    private func resumeNote(_ task: TodoTask) -> some View {
+        ResumeNoteField(
+            task: task, isWorking: timer.isRunning && timer.currentPhase == .work,
+            onSave: { taskListVM.setNextStep($0, forTaskId: task.id) }
+        )
+        .id(task.id)
+    }
+
+    /// 区切りの前後だけ出す「あと 5 分」。いつでも使いたいときは ⌘E
+    private var showsExtend: Bool {
+        timer.canExtend && timer.isRunning && (timer.currentPhase != .work || timer.remainingSeconds <= 60)
     }
 
     /// 「12:00」だけだと時刻に聞こえるので、残り時間だと分かるように読み上げる
@@ -667,11 +691,24 @@ struct FocusedMainView: View {
                 .accessibilityLabel(timerAccessibilityLabel)
                 .accessibilityAddTraits(.isButton)
 
-            Text(TomadoFormat.phase(timer))
-                .font(.system(size: 10, weight: .medium))
-                .foregroundColor(timer.isRunning || timer.isAwaitingReturn ? phaseColor : .secondary)
-                .textCase(.uppercase)
-                .tracking(1.2)
+            HStack(spacing: 8) {
+                Text(TomadoFormat.phase(timer))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundColor(timer.isRunning || timer.isAwaitingReturn ? phaseColor : .secondary)
+                    .textCase(.uppercase)
+                    .tracking(1.2)
+                if showsExtend {
+                    Button(String(localized: "button.extend"), action: extendWork)
+                        .buttonStyle(.plain)
+                        .font(.system(size: 10, weight: .medium))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.primary.opacity(0.08), in: Capsule())
+                        .help(String(localized: "menu.extend"))
+                }
+            }
+            // ボタンの有無で高さが動かないようにする
+            .frame(height: 17)
 
             // 横棒プログレスバー
             GeometryReader { geo in
@@ -2179,6 +2216,8 @@ struct CompletionBurstView: View {
 /// 長押しで発火するボタン（休憩中の摩擦用）
 struct HoldToSkipButton: View {
     let holdSeconds: Double
+    var icon = "forward.fill"
+    var label = String(localized: "breakLock.holdToSkip")
     let action: () -> Void
 
     @State private var progress: Double = 0
@@ -2197,13 +2236,14 @@ struct HoldToSkipButton: View {
                 .frame(width: 44, height: 44)
                 .rotationEffect(.degrees(-90))
 
-            Image(systemName: "forward.fill")
+            Image(systemName: icon)
                 .font(.system(size: 12))
                 .foregroundColor(isHolding ? .accentColor : .secondary)
         }
         .scaleEffect(isHolding ? 1.08 : 1.0)
         .animation(.easeOut(duration: 0.1), value: isHolding)
-        .help(String(localized: "breakLock.holdToSkip"))
+        .help(label)
+        .accessibilityLabel(label)
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { _ in
@@ -2251,6 +2291,59 @@ struct HoldToSkipButton: View {
     }
 }
 
+/// 「戻ったら最初にすること」の 1 行。手を止めている間に書き、再開したらそのまま読める
+struct ResumeNoteField: View {
+    let task: TodoTask
+    let isWorking: Bool
+    var fontSize: CGFloat = 11
+    let onSave: (String) -> Void
+
+    @State private var text = ""
+    @FocusState private var isFocused: Bool
+
+    /// 作業中で何も書いていなければ、場所だけ空けておく
+    private var isBlank: Bool { isWorking && text.isEmpty && !isFocused }
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "arrow.turn.down.right")
+                .font(.system(size: 9))
+                .foregroundColor(.secondary)
+                .accessibilityHidden(true)
+            TextField(String(localized: "resume.placeholder"), text: $text)
+                .textFieldStyle(.plain)
+                .font(.system(size: fontSize))
+                .focused($isFocused)
+                .onSubmit { isFocused = false }
+                .onExitCommand {
+                    text = task.nextStep ?? ""
+                    isFocused = false
+                }
+                .help(text.isEmpty ? String(localized: "resume.help") : text)
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                    onSave("")
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 8, weight: .semibold)).foregroundColor(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "resume.clear"))
+            }
+        }
+        .padding(.horizontal, 7)
+        .frame(height: fontSize + 7)
+        .background(Color.primary.opacity(isFocused ? 0.09 : 0.05), in: RoundedRectangle(cornerRadius: 5))
+        .opacity(isBlank ? 0 : 1)
+        .disabled(isBlank)
+        .accessibilityHidden(isBlank)
+        .onAppear { text = task.nextStep ?? "" }
+        .onChange(of: task.nextStep) { _, new in if !isFocused { text = new ?? "" } }
+        .onChange(of: isFocused) { _, focused in if !focused { onSave(text) } }
+        .onDisappear { if isFocused { onSave(text) } }
+    }
+}
+
 // MARK: - Break Lock Window (Fullscreen)
 
 /// 休憩中に全画面ロックウィンドウを管理するコントローラー
@@ -2266,7 +2359,7 @@ final class KeyableBorderlessWindow: NSWindow {
 final class BreakLockWindowController: ObservableObject {
     private var windows: [NSWindow] = []
 
-    func show(timer: PomodoroTimer, onSkip: @escaping () -> Void) {
+    func show(timer: PomodoroTimer, taskListVM: TaskListViewModel, onSkip: @escaping () -> Void) {
         guard windows.isEmpty else { return }
 
         // 外部ディスプレイが空いていると、そちらで作業を続けられてしまうので全画面に出す
@@ -2289,6 +2382,7 @@ final class BreakLockWindowController: ObservableObject {
 
             let host = NSHostingView(rootView: BreakLockView(
                 timer: timer,
+                taskListVM: taskListVM,
                 onSkip: { [weak self] in
                     onSkip()
                     self?.hide()
@@ -2315,6 +2409,7 @@ final class BreakLockWindowController: ObservableObject {
 /// 全画面ロックビュー
 struct BreakLockView: View {
     @ObservedObject var timer: PomodoroTimer
+    @ObservedObject var taskListVM: TaskListViewModel
     let onSkip: () -> Void
 
     @State private var pulse: Bool = false
@@ -2432,10 +2527,27 @@ struct BreakLockView: View {
                     .foregroundColor(.secondary.opacity(0.7))
                     .multilineTextAlignment(.center)
 
-                // 長押しスキップ
-                HoldToSkipButton(holdSeconds: 1.5) {
-                    timer.skip()
-                    onSkip()
+                // 画面が覆われる前に書く間は無いので、ここでも書けるようにする
+                if let task = taskListVM.currentTask {
+                    ResumeNoteField(
+                        task: task, isWorking: false, fontSize: 15,
+                        onSave: { taskListVM.setNextStep($0, forTaskId: task.id) }
+                    )
+                    .id(task.id)
+                    .frame(width: 400)
+                }
+
+                // 長押しで延長・スキップ。厳格な休憩なので、どちらも一押しでは抜けられない
+                HStack(spacing: 28) {
+                    if timer.canExtend {
+                        HoldToSkipButton(
+                            holdSeconds: 1.5, icon: "goforward.5", label: String(localized: "breakLock.holdToExtend")
+                        ) { timer.extend() }
+                    }
+                    HoldToSkipButton(holdSeconds: 1.5) {
+                        timer.skip()
+                        onSkip()
+                    }
                 }
                 .padding(.top, 8)
             }
@@ -2769,6 +2881,7 @@ struct MinimalTimerView: View {
                 taskListVM.advanceToNextTask(after: task.id)
             }
         case .postpone: taskListVM.postponeCurrentTask()
+        case .extend: timer.canExtend ? timer.extend() : NSSound.beep()
         case .skip: timer.skip()
         case .reset:
             let before = timer.snapshot()

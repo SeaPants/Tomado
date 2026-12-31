@@ -27,6 +27,8 @@ public struct TodoTask: Identifiable, Codable, Hashable, Sendable {
     public var parentId: String?  // 親タスクのID（nilならルートタスク）
     public var indentLevel: Int   // インデントレベル（0=ルート）
     public var notes: String?     // タスクに付随するメモ（複数行可、改行区切り）
+    /// 中断から戻ったとき、最初にすること（1 行）
+    public var nextStep: String?
 
     public init(
         id: String = UUID().uuidString,
@@ -38,7 +40,8 @@ public struct TodoTask: Identifiable, Codable, Hashable, Sendable {
         createdAt: Date = Date(),
         parentId: String? = nil,
         indentLevel: Int = 0,
-        notes: String? = nil
+        notes: String? = nil,
+        nextStep: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -50,6 +53,7 @@ public struct TodoTask: Identifiable, Codable, Hashable, Sendable {
         self.parentId = parentId
         self.indentLevel = indentLevel
         self.notes = notes
+        self.nextStep = nextStep
     }
 
     public mutating func complete() {

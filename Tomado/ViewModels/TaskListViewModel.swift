@@ -794,6 +794,21 @@ public class TaskListViewModel: ObservableObject {
         save()
     }
 
+    /// 戻ったら最初にすることを書き換える。空なら消す
+    public func setNextStep(_ text: String, forTaskId taskId: String) {
+        guard let index = taskList.tasks.firstIndex(where: { $0.id == taskId }) else { return }
+        let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        let value = line.isEmpty ? nil : line
+        guard taskList.tasks[index].nextStep != value else { return }
+        taskList.tasks[index].nextStep = value
+        taskList.lastModified = Date()
+        save()
+    }
+
+    /// 書き出しで nextStep をメモと見分ける印
+    private static let nextStepMark = "→ "
+
     /// ソート（ルートタスクの優先度のみ、サブタスク構造は維持）
     /// 最初のソート前に手動順序を控えておき、あとで復元できるようにする
     public func sort(ascending: Bool = false) {
@@ -1028,9 +1043,12 @@ public class TaskListViewModel: ObservableObject {
 
         // notes をマージしてタスクに付与
         for i in addedTasks.indices {
-            if let lines = notesByTaskId[addedTasks[i].id] {
-                addedTasks[i].notes = lines.joined(separator: "\n")
+            guard var lines = notesByTaskId[addedTasks[i].id] else { continue }
+            if let first = lines.first, first.hasPrefix(Self.nextStepMark) {
+                addedTasks[i].nextStep = String(first.dropFirst(Self.nextStepMark.count))
+                lines.removeFirst()
             }
+            if !lines.isEmpty { addedTasks[i].notes = lines.joined(separator: "\n") }
         }
 
         // 未完了の子を持つ親は完了扱いにしない（完了親＋未完了子はどのビューでも辿れなくなる）
@@ -1158,6 +1176,10 @@ public class TaskListViewModel: ObservableObject {
             }
             lines.append("\(indent)- \(checkbox) \(task.title)\(priority)\(pomodoros)")
 
+            if let nextStep = task.nextStep {
+                let stepIndent = String(repeating: indentUnit, count: task.indentLevel + 1)
+                lines.append("\(stepIndent)- \(Self.nextStepMark)\(nextStep)")
+            }
             // notes は次のインデントレベルで bullet として書き出し
             if let notes = task.notes, !notes.isEmpty {
                 let noteIndent = String(repeating: indentUnit, count: task.indentLevel + 1)

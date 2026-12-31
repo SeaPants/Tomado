@@ -70,6 +70,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
         let global = GlobalShortcuts.isEnabled
         add(to: menu, timer.isRunning ? String(localized: "menu.pause") : String(localized: "menu.play"),
             #selector(toggleTimer), key: global ? "p" : "")
+        if timer.canExtend { add(to: menu, String(localized: "menu.extend"), #selector(extend)) }
         if taskList.currentTask != nil {
             add(to: menu, String(localized: "menu.complete"), #selector(complete))
         }
@@ -88,6 +89,7 @@ final class StatusBarController: NSObject, NSMenuDelegate {
     }
 
     @objc private func toggleTimer() { TomadoAppDelegate.shared?.toggleTimer() }
+    @objc private func extend() { timer.extend() }
     @objc private func capture() { QuickCaptureController.shared.show() }
     @objc private func open() { TomadoAppDelegate.shared?.bringToFront() }
     @objc private func settings() { SettingsWindowController.shared.show() }

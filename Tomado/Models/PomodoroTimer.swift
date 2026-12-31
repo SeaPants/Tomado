@@ -190,7 +190,15 @@ public class PomodoroTimer: ObservableObject {
     private var absorbedSleep: TimeInterval = 0
 
     /// 走行中に長さの設定が変わったとき、今のフェーズだけ元の長さで走りきるための控え
-    private var phaseDurationOverride: Int?
+    private var phaseDurationOverride: Int? {
+        didSet { if phaseDurationOverride == nil { extendedSeconds = 0 } }
+    }
+    /// 今の作業フェーズを延ばした合計。1 🍅 の長さには含めない
+    private var extendedSeconds = 0
+    /// 直前に最後まで走りきった作業。休憩に入ってからでも、続きとして延ばせるように控える
+    private var finishedWork: (duration: Int, extended: Int, pomodoros: Int)?
+    /// 1 回で延ばす長さ
+    public static let extensionSeconds = 5 * 60
 
     /// フェーズが自然に切り替わったとき（スキップや設定変更では呼ばない）
     var onPhaseChange: ((Phase) -> Void)?
@@ -278,7 +286,7 @@ public class PomodoroTimer: ObservableObject {
     /// 1 🍅 に相当する作業秒数。時間割モードでは時限から導かれる
     public var workSegmentSeconds: Int {
         if let segment = currentSegment, segment.workSeconds > 0 { return segment.workSeconds }
-        return currentPhase == .work ? currentPhaseDuration : max(1, workDuration)
+        return currentPhase == .work ? max(1, currentPhaseDuration - extendedSeconds) : max(1, workDuration)
     }
 
     /// 時間割の設定・プリセットが変わったときに、その場で壁時計へ合わせ直す。
@@ -645,6 +653,7 @@ public class PomodoroTimer: ObservableObject {
 
         UserDefaults.standard.set(totalPausedDuration, forKey: "pomodoro_total_paused_duration")
         UserDefaults.standard.set(phaseDurationOverride, forKey: "pomodoro_phase_duration_override")
+        UserDefaults.standard.set(extendedSeconds, forKey: "pomodoro_extended_seconds")
 
         // pausedAt を永続化（再起動後も「アプリを閉じていた時間 = 一時停止時間」として扱える）
         if let pausedAt = pausedAt {
@@ -705,6 +714,9 @@ public class PomodoroTimer: ObservableObject {
 
         phaseDurationOverride = UserDefaults.standard.object(
             forKey: "pomodoro_phase_duration_override") as? Int
+        if phaseDurationOverride != nil {
+            extendedSeconds = UserDefaults.standard.integer(forKey: "pomodoro_extended_seconds")
+        }
 
         // pausedAt を復元（再起動後の resume で正しく経過時間を補正できる）
         if let pausedAtInterval = UserDefaults.standard.object(forKey: "pomodoro_paused_at") as? TimeInterval {
@@ -845,6 +857,7 @@ public class PomodoroTimer: ObservableObject {
         let remainingSeconds: Int
         let sessionPomodoros: Int
         let phaseDurationOverride: Int?
+        let extendedSeconds: Int
         let isStarted: Bool
         let wasRunning: Bool
     }
@@ -852,7 +865,7 @@ public class PomodoroTimer: ObservableObject {
     func snapshot() -> Snapshot {
         Snapshot(
             phase: currentPhase, remainingSeconds: remainingSeconds, sessionPomodoros: sessionPomodoros,
-            phaseDurationOverride: phaseDurationOverride, isStarted: isPhaseStarted, wasRunning: isRunning)
+            phaseDurationOverride: phaseDurationOverride, extendedSeconds: extendedSeconds, isStarted: isPhaseStarted, wasRunning: isRunning)
     }
 
     func restore(_ snapshot: Snapshot) {
@@ -861,6 +874,7 @@ public class PomodoroTimer: ObservableObject {
         cancelAwaitingReturn()
         currentPhase = snapshot.phase
         phaseDurationOverride = snapshot.phaseDurationOverride
+        extendedSeconds = snapshot.extendedSeconds
         remainingSeconds = min(snapshot.remainingSeconds, currentPhaseDuration)
         sessionPomodoros = snapshot.sessionPomodoros
         let now = clock.now()
@@ -998,6 +1012,39 @@ public class PomodoroTimer: ObservableObject {
             taskPausedDuration = 0
             saveTimerState()
         }
+    }
+
+    /// 作業を延ばせるか。作業中か、最後まで走りきった作業の直後の休憩の間だけ。
+    /// 時間割モードでは区切りは壁時計が決めるので延ばせない
+    public var canExtend: Bool {
+        guard !isTimetableActive, isPhaseStarted else { return false }
+        return currentPhase == .work || finishedWork != nil
+    }
+
+    /// 作業を 5 分延ばす。休憩に入っていたら、いま終えた作業の続きに戻る
+    /// （休憩に入ってから押すまでの時間は作業に数えない）
+    public func extend() {
+        guard canExtend else { return }
+        if currentPhase == .work {
+            phaseDurationOverride = currentPhaseDuration + Self.extensionSeconds
+            extendedSeconds += Self.extensionSeconds
+            remainingSeconds += Self.extensionSeconds
+        } else if let work = finishedWork {
+            start()
+            let now = clock.now()
+            finishedWork = nil
+            currentPhase = .work
+            sessionPomodoros = work.pomodoros
+            phaseDurationOverride = work.duration + Self.extensionSeconds
+            extendedSeconds = work.extended + Self.extensionSeconds
+            remainingSeconds = Self.extensionSeconds
+            phaseStartTime = now.addingTimeInterval(-Double(work.duration))
+            totalPausedDuration = 0
+            pausedAt = nil
+            taskStartTime = currentTask != nil && !isInterruptionMode ? now : nil
+            taskPausedDuration = 0
+        }
+        saveTimerState()
     }
 
     public func reset() {
@@ -1172,6 +1219,9 @@ public class PomodoroTimer: ObservableObject {
         if soundEnabled && !skip {
             playCompletionSound()
         }
+
+        finishedWork = currentPhase == .work && !skip
+            ? (currentPhaseDuration, extendedSeconds, sessionPomodoros) : nil
 
         switch currentPhase {
         case .work:

@@ -450,6 +450,54 @@ final class Fake {
         check(w.taskList.tasks.contains { $0.id == other }, "undo plan keeps the task")
         w.undo(); check(!w.taskList.tasks.contains { $0.id == other }, "then undo the task")
     }
+    // 作業を延ばす
+    do {
+        let (t, v, f) = rig(); t.start(); adv(t, f, 590); t.extend()
+        check(t.remainingSeconds == 310 && t.phaseTotalSeconds == 900, "extend while working", t.remainingSeconds)
+        adv(t, f, 309); check(t.currentPhase == .work, "extended work still on"); adv(t, f, 1)
+        check(
+            t.currentPhase == .break_ && secs(v) == 900 && t.sessionPomodoros == 1, "extended work ends once",
+            (t.currentPhase, secs(v), t.sessionPomodoros))
+        adv(t, f, 20); t.extend()
+        check(
+            t.currentPhase == .work && t.remainingSeconds == 300 && t.sessionPomodoros == 0, "extend from break",
+            (t.currentPhase, t.remainingSeconds, t.sessionPomodoros))
+        adv(t, f, 300)
+        check(
+            t.currentPhase == .break_ && secs(v) == 1200 && t.sessionPomodoros == 1, "break time not worked",
+            (t.currentPhase, secs(v), t.sessionPomodoros))
+        check(t.remainingSeconds == 300, "full break after extension", t.remainingSeconds)
+        adv(t, f, 300); check(t.phaseTotalSeconds == 600, "next work is the usual length", t.phaseTotalSeconds)
+        t.skip(); check(!t.canExtend, "skipped work cannot be extended from break"); t.pause()
+    }
+    do {
+        let (t, _, f) = rig(); check(!t.canExtend, "not started -> cannot extend"); t.start()
+        for _ in 0..<3 { adv(t, f, 900) }
+        adv(t, f, 600); check(t.currentPhase == .longBreak && t.sessionPomodoros == 0, "long break")
+        t.pause(); t.extend()
+        check(t.isRunning && t.currentPhase == .work && t.sessionPomodoros == 3, "extend from paused long break",
+            (t.isRunning, t.currentPhase, t.sessionPomodoros))
+        adv(t, f, 300); check(t.currentPhase == .longBreak, "back to the long break", t.currentPhase)
+        t.extend(); let before = t.snapshot(); t.resetCycle(); t.restore(before)
+        check(t.remainingSeconds == 300 && t.workSegmentSeconds == 600, "undo reset keeps extension",
+            (t.remainingSeconds, t.workSegmentSeconds))
+        t.pause(); t.resetCycle()
+    }
+    // 戻ったら最初にすること
+    do {
+        let v = TaskListViewModel(); v.clearAll(); let id = v.addTask(title: "Write"); v.setNotes("n1\nn2", forTaskId: id)
+        v.setNextStep("  fix\nfigure 2 ", forTaskId: id)
+        check(v.taskList.tasks[0].nextStep == "fix figure 2", "next step is one line", v.taskList.tasks[0].nextStep ?? "nil")
+        let old = try! JSONDecoder().decode(TodoTask.self, from: JSONEncoder().encode(TodoTask(title: "old")))
+        check(old.nextStep == nil, "tasks without a next step still load")
+        v.undo(); check(v.taskList.tasks[0].nextStep == nil, "undo next step"); v.redo()
+        let pb = NSPasteboard.general; let saved = pb.string(forType: .string)
+        v.exportToClipboard(); v.clearAll(); _ = v.importFromClipboard()
+        pb.clearContents(); if let saved { pb.setString(saved, forType: .string) }
+        let back = v.taskList.tasks.first
+        check(back?.nextStep == "fix figure 2" && back?.notes == "n1\nn2", "next step survives export",
+            (back?.nextStep ?? "nil", back?.notes ?? "nil"))
+    }
     // 2.0 までの識別子からの引き継ぎ
     do {
         let fm = FileManager.default; let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString);

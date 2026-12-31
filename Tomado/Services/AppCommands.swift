@@ -4,7 +4,7 @@ import SwiftUI
 
 /// メニュー・ショートカット・メニューバーから出せる操作
 enum AppCommand {
-    case toggleTimer, skip, reset, togglePreset, toggleTimetable
+    case toggleTimer, extend, skip, reset, togglePreset, toggleTimetable
     case complete, postpone, addToPlan, switchToPlanned, cycleSort, importTasks, exportTasks, clearCompleted, clearAll
     case toggleViewMode, togglePlanner, toggleTopmost
     case selectPrevious, selectNext
@@ -101,6 +101,7 @@ struct TomadoCommands: Commands {
 
         CommandMenu(String(localized: "settings.timer")) {
             item("menu.playPause", .toggleTimer).keyboardShortcut("p", modifiers: .command)
+            item("menu.extend", .extend).keyboardShortcut("e", modifiers: .command)
             item("menu.skip", .skip).keyboardShortcut("s", modifiers: .command)
             item("menu.reset", .reset).keyboardShortcut("r", modifiers: .command)
             Divider()

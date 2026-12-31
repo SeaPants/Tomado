@@ -18,6 +18,8 @@ Everything Tomado does, in detail.
 - **Task Management**: Simple task list with priority levels (!, !!, !!!); new tasks land at the top of their priority group (switchable to the bottom in Settings)
 - **Task Notes**: Attach context to a task via indented bullets (`-` lines under a task)
 - **Right-Click Menu**: Rename a task or add a subtask right in the row (Enter to save, Esc to cancel), edit its notes, or duplicate it along with its subtasks
+- **5 More Minutes**: ⌘E adds 5 minutes of work, so the timer does not cut you off in the middle of something. It also works after the break has started: you go back to the same session (not in timetable mode, where the clock decides)
+- **First Thing Next Time**: When you pause or take a break, write one line about what to do first when you start again. It stays under the task title until you change or clear it
 - **Undo**: ⌘Z takes back any change to your tasks or the day plan, and a cycle reset
 - **Honest Time**: Each task shows the time you actually worked. Sleep is never counted, and when a break ends while you are away, the next session waits until you touch the keyboard or mouse (can be turned off)
 - **Automatic Tracking**: While Tomado is running, it logs which app is in front (name and time only, kept on your Mac). For apps you choose, work is logged by window title instead, which needs the Screen Recording permission. Work done in parallel overlaps, so three things in one hour count as three hours. The log stands on its own; put an entry into a task once and the same work goes there by itself. Off by default (Settings → Tracking)
@@ -46,6 +48,7 @@ Everything Tomado does, in detail.
 | ⌘P | Play/Pause timer |
 | ⌘D | Complete current task |
 | ⌘L | Postpone current task |
+| ⌘E | Work 5 more minutes |
 | ⌘S | Skip current phase |
 | ⌘R | Reset cycle |
 | ⌘⇧M | Toggle minimal window mode |
@@ -86,7 +89,7 @@ Everything Tomado does, in detail.
 
 You can change every length in Settings.
 
-Both are starting points. If 🐇 keeps interrupting you, switch to 🐢 or set a longer time.
+Both are starting points. If 🐇 keeps interrupting you, switch to 🐢, set a longer time, or press ⌘E for 5 more minutes.
 
 ## Timetable Mode (⌘⇧K)
 

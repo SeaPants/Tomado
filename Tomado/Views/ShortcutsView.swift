@@ -34,7 +34,7 @@ struct ShortcutsView: View {
 
     private let left: [(String, [Entry])] = [
         (String(localized: "settings.timer"), [
-            Entry("⌘P", "menu.playPause"), Entry("⌘S", "menu.skip"), Entry("⌘R", "menu.reset"),
+            Entry("⌘P", "menu.playPause"), Entry("⌘E", "menu.extend"), Entry("⌘S", "menu.skip"), Entry("⌘R", "menu.reset"),
             Entry("⌘⇧T", "menu.togglePreset"), Entry("⌘⇧K", "menu.toggleTimetable")
         ]),
         (String(localized: "menu.view"), [
