@@ -49,7 +49,7 @@
 
   <!-- ======= Standard window screenshot (left) ======= -->
   <g transform="translate(80, 176)" filter="url(#windowShadow)">
-    <image href="screenshot.png" x="0" y="0" width="400" height="503"/>
+    <image href="screenshot.png" x="0" y="0" width="400" height="497"/>
   </g>
 
   <!-- ======= Minimal window screenshot (top right) ======= -->
@@ -100,7 +100,7 @@
     <text fill="#3b82f6" font-family="-apple-system, system-ui, Helvetica, Arial, sans-serif"
           font-size="14" font-weight="600" letter-spacing="0.3">STANDARD MODE</text>
     <text y="20" fill="#9ca3af" font-family="-apple-system, system-ui, Helvetica, Arial, sans-serif"
-          font-size="11">Tasks, timer, and today's plan — all in one window.</text>
+          font-size="11">Tasks, timer, and today's plan in one window.</text>
 
     <g font-family="-apple-system, system-ui, Helvetica, Arial, sans-serif">
       <g transform="translate(0, 64)">
@@ -113,11 +113,11 @@
       </g>
       <g transform="translate(0, 112)">
         <circle cx="6" cy="-3" r="2" fill="#3b82f6"/>
-        <text x="20" fill="#d1d5db" font-size="12">Hierarchical tasks &amp; subtasks</text>
+        <text x="20" fill="#d1d5db" font-size="12">Automatic work log, reviewed by day or week</text>
       </g>
       <g transform="translate(0, 136)">
         <circle cx="6" cy="-3" r="2" fill="#3b82f6"/>
-        <text x="20" fill="#d1d5db" font-size="12">Notes attached to tasks</text>
+        <text x="20" fill="#d1d5db" font-size="12">Due dates from plain text: “tomorrow Report”</text>
       </g>
       <g transform="translate(0, 160)">
         <circle cx="6" cy="-3" r="2" fill="#3b82f6"/>

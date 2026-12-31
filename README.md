@@ -1,5 +1,7 @@
 # Tomado
 
+[![Test](https://github.com/SeaPants/Tomado/actions/workflows/test.yml/badge.svg)](https://github.com/SeaPants/Tomado/actions/workflows/test.yml)
+
 <img src="docs/feature.png" alt="Tomado - A minimalist Pomodoro timer that gets out of your way">
 
 A minimalist Pomodoro timer with task management for macOS.
@@ -70,6 +72,7 @@ A minimalist Pomodoro timer with task management for macOS.
 | ⌘Z / ⌘⇧Z | Undo / Redo |
 | ↑ / ↓ | Select a task (while the input field is empty) |
 | ⌘, | Settings |
+| ⌘/ | List of all shortcuts |
 | ⌃⌥P | Play/Pause from any app |
 | ⌃⌥I | Quick Capture from any app |
 | ⌘⌫ | Delete completed tasks |
@@ -183,9 +186,24 @@ Indent style (spaces/tab) is configurable in settings.
 
 ## Installation
 
-1. Download the latest release
-2. Move Tomado.app to your Applications folder
-3. Launch Tomado
+With [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask SeaPants/tap/tomado
+```
+
+Or download `Tomado.zip` from the [latest release](https://github.com/SeaPants/Tomado/releases/latest) and move Tomado.app to your Applications folder.
+
+**First launch**: Tomado is not notarized by Apple yet, so macOS blocks it once. Open it, then choose **Open Anyway** in System Settings → Privacy & Security.
+
+To update: `brew upgrade --cask tomado`. Tomado tells you when a new version is out (Settings → General).
+
+## Privacy
+
+Your tasks and logs stay on your Mac. Tomado connects to the internet only to:
+
+- ask GitHub once a day whether a new version is out (can be turned off in Settings → General)
+- load the ics calendar URLs you add yourself
 
 ## Building from Source
 
@@ -193,9 +211,11 @@ Indent style (spaces/tab) is configurable in settings.
 2. Open `Tomado.xcodeproj` in Xcode
 3. Build and run (⌘R)
 
+Logic tests: `sh Tests/run.sh`. They run without a window and do not touch your Tomado data.
+
 ## License
 
-MIT License
+[MIT License](LICENSE)
 
 ---
 
@@ -246,7 +266,7 @@ macOS向けのミニマリストなポモドーロタイマー＆タスク管理
 
 ## スクリーンショット
 
-<img src="docs/screenshot.png" width="540" alt="Tomado">
+<img src="docs/screenshot-ja.png" width="540" alt="Tomado">
 
 ## キーボードショートカット
 
@@ -269,6 +289,7 @@ macOS向けのミニマリストなポモドーロタイマー＆タスク管理
 | ⌘Z / ⌘⇧Z | 元に戻す / やり直す |
 | ↑ / ↓ | タスクを選ぶ（入力欄が空のとき） |
 | ⌘, | 設定 |
+| ⌘/ | ショートカットの一覧 |
 | ⌃⌥P | どのアプリからでも再生/停止 |
 | ⌃⌥I | どのアプリからでもクイックキャプチャ |
 | ⌘⌫ | 完了タスクを削除 |
@@ -384,9 +405,24 @@ Markdownチェックボックス形式を使用。優先度は末尾の `!` で�
 
 ## インストール
 
-1. 最新のリリースをダウンロード
-2. Tomado.appをアプリケーションフォルダに移動
-3. Tomadoを起動
+[Homebrew](https://brew.sh/ja/) で入れる:
+
+```sh
+brew install --cask SeaPants/tap/tomado
+```
+
+または、[最新のリリース](https://github.com/SeaPants/Tomado/releases/latest)から `Tomado.zip` をダウンロードし、Tomado.app をアプリケーションフォルダに移動する。
+
+**初めて開くとき**: まだ Apple の公証を受けていないので、最初の 1 回は macOS に止められる。一度開いてから、システム設定 → プライバシーとセキュリティ で「このまま開く」を選ぶ。
+
+更新は `brew upgrade --cask tomado`。新しい版が出ると Tomado が知らせる（設定 → 一般）。
+
+## プライバシー
+
+タスクも記録も Mac の中だけに保存する。インターネットにつなぐのは次のときだけ:
+
+- 新しい版があるかを 1 日 1 回 GitHub に問い合わせる（設定 → 一般 でオフにできる）
+- 自分で追加した ics カレンダーの URL を読み込む
 
 ## ソースからビルド
 
@@ -394,6 +430,8 @@ Markdownチェックボックス形式を使用。優先度は末尾の `!` で�
 2. `Tomado.xcodeproj`をXcodeで開く
 3. ビルドして実行（⌘R）
 
+ロジックのテスト: `sh Tests/run.sh`（画面を出さず、手元の Tomado のデータにも触らない）
+
 ## ライセンス
 
-MIT License
+[MIT License](LICENSE)
