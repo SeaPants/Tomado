@@ -434,6 +434,21 @@ final class Fake {
         let now = planner.currentSlot
         check(first == now && (second == nil || second! >= now + 1), "plan without dragging", (now, first, second) as Any)
         check(Set(planner.plan.blocks.map(\.startSlot)).count == planner.plan.blocks.count, "planned blocks do not overlap")
+        // 計画の操作も ⌘Z で戻り、直前のタスク操作を巻き込まない
+        planner.attach(taskList: w); spin()
+        for block in planner.plan.blocks { planner.remove(blockId: block.id) }
+        let other = w.addTask(title: "keep me"); spin()
+        planner.place(taskId: other, title: "keep me", at: 40); let placed = planner.plan.blocks
+        planner.resize(blockId: placed[0].id, to: 4); planner.move(blockId: placed[0].id, to: 50)
+        planner.remove(blockId: placed[0].id)
+        check(planner.plan.blocks.isEmpty, "plan: removed")
+        w.undo(); check(planner.plan.blocks.first?.startSlot == 50, "undo plan remove", planner.plan.blocks)
+        w.undo(); check(planner.plan.blocks.first?.startSlot == 40, "undo plan move", planner.plan.blocks)
+        w.undo(); check(planner.plan.blocks == placed, "undo plan resize", planner.plan.blocks)
+        w.renameTask(id: other, title: "renamed"); spin(); w.undo(); spin()
+        w.undo(); check(planner.plan.blocks.isEmpty, "undo plan place", planner.plan.blocks)
+        check(w.taskList.tasks.contains { $0.id == other }, "undo plan keeps the task")
+        w.undo(); check(!w.taskList.tasks.contains { $0.id == other }, "then undo the task")
     }
     // 2.0 までの識別子からの引き継ぎ
     do {

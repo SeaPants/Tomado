@@ -134,8 +134,12 @@ public final class DayPlanner: ObservableObject {
         sampler = ticker
     }
 
+    private weak var taskList: TaskListViewModel?
+    private var isEditingUndoably = false
+
     /// タスク一覧の変化に追従する。ミニマル表示でも動くよう、画面ではなくここで見る
     public func attach(taskList: TaskListViewModel) {
+        self.taskList = taskList
         taskSubscription = taskList.$taskList.sink { [weak self] list in
             self?.syncBlocks(with: list.tasks)
             self?.rememberTitles(of: list.tasks)
@@ -512,21 +516,43 @@ public final class DayPlanner: ObservableObject {
 
     // MARK: - Editing
 
+    /// 計画への 1 回の操作を、タスクと同じ ⌘Z の並びに載せる。中で別の操作を呼んでも 1 回と数える
+    private func undoable<T>(_ edit: () -> T) -> T {
+        guard !isEditingUndoably else { return edit() }
+        isEditingUndoably = true
+        defer { isEditingUndoably = false }
+        let day = plan.day, before = plan.blocks
+        let result = edit()
+        if plan.blocks != before {
+            taskList?.registerUndo { [weak self] in
+                // 日付が変わっていたら、前の日の計画を今日に持ち込まない
+                guard let self, self.plan.day == day else { return }
+                self.plan.blocks = before
+                self.save()
+                // その間に変わった題名や完了を写し直す
+                if let tasks = self.taskList?.taskList.tasks { self.syncBlocks(with: tasks) }
+            }
+        }
+        return result
+    }
+
     /// タスクをマスに置く。既存ブロックの上なら、そのブロックのタスクを差し替える
     /// - Returns: 置けたら true（予定で埋まっているマスには置けない）
     @discardableResult
     public func place(taskId: String, title: String? = nil, at slot: Int, length: Int = 2) -> Bool {
-        guard (0..<DayPlan.slotsPerDay).contains(slot), !isBusy(slot) else { return false }
-        if let index = plan.blocks.firstIndex(where: { $0.contains(slot) }) {
-            plan.blocks[index].taskId = taskId
-            plan.blocks[index].title = title
-            plan.blocks[index].isDone = false
-        } else {
-            let fitted = min(length, freeSlots(after: slot, excluding: nil))
-            plan.blocks.append(TimeBlock(taskId: taskId, startSlot: slot, length: max(1, fitted), title: title, isDone: false))
+        undoable {
+            guard (0..<DayPlan.slotsPerDay).contains(slot), !isBusy(slot) else { return false }
+            if let index = plan.blocks.firstIndex(where: { $0.contains(slot) }) {
+                plan.blocks[index].taskId = taskId
+                plan.blocks[index].title = title
+                plan.blocks[index].isDone = false
+            } else {
+                let fitted = min(length, freeSlots(after: slot, excluding: nil))
+                plan.blocks.append(TimeBlock(taskId: taskId, startSlot: slot, length: max(1, fitted), title: title, isDone: false))
+            }
+            save()
+            return true
         }
-        save()
-        return true
     }
 
     /// 今から先で最初に空いているマスに置く。ドラッグを使わずに計画に入れるための道
@@ -540,30 +566,36 @@ public final class DayPlanner: ObservableObject {
 
     /// ブロックを別の開始マスへ動かす。他のブロックと重なるなら動かさない
     public func move(blockId: String, to startSlot: Int) {
-        guard let index = plan.blocks.firstIndex(where: { $0.id == blockId }) else { return }
-        let length = plan.blocks[index].length
-        let start = min(max(0, startSlot), DayPlan.slotsPerDay - length)
-        let overlaps = plan.blocks.contains {
-            $0.id != blockId && $0.startSlot < start + length && start < $0.endSlot
-        } || busy.contains { $0.startSlot < start + length && start < $0.endSlot }
-        guard !overlaps, plan.blocks[index].startSlot != start else { return }
-        plan.blocks[index].startSlot = start
-        save()
+        undoable {
+            guard let index = plan.blocks.firstIndex(where: { $0.id == blockId }) else { return }
+            let length = plan.blocks[index].length
+            let start = min(max(0, startSlot), DayPlan.slotsPerDay - length)
+            let overlaps = plan.blocks.contains {
+                $0.id != blockId && $0.startSlot < start + length && start < $0.endSlot
+            } || busy.contains { $0.startSlot < start + length && start < $0.endSlot }
+            guard !overlaps, plan.blocks[index].startSlot != start else { return }
+            plan.blocks[index].startSlot = start
+            save()
+        }
     }
 
     /// ブロックの長さを変える。次のブロックや日付の終わりにぶつかるところで止める
     public func resize(blockId: String, to length: Int) {
-        guard let index = plan.blocks.firstIndex(where: { $0.id == blockId }) else { return }
-        let block = plan.blocks[index]
-        let fitted = min(max(1, length), freeSlots(after: block.startSlot, excluding: blockId))
-        guard fitted != block.length else { return }
-        plan.blocks[index].length = fitted
-        save()
+        undoable {
+            guard let index = plan.blocks.firstIndex(where: { $0.id == blockId }) else { return }
+            let block = plan.blocks[index]
+            let fitted = min(max(1, length), freeSlots(after: block.startSlot, excluding: blockId))
+            guard fitted != block.length else { return }
+            plan.blocks[index].length = fitted
+            save()
+        }
     }
 
     public func remove(blockId: String) {
-        plan.blocks.removeAll { $0.id == blockId }
-        save()
+        undoable {
+            plan.blocks.removeAll { $0.id == blockId }
+            save()
+        }
     }
 
     /// ブロックにタスク名と完了の控えを取り、消えたタスクのブロックを片付ける。
@@ -656,21 +688,23 @@ public final class DayPlanner: ObservableObject {
     /// - Returns: 置けた数
     @discardableResult
     public func placeLeftovers(tasks: [TodoTask]) -> Int {
-        let startHour = UserDefaults.standard.object(forKey: Self.startHourKey) as? Int ?? Self.defaultStartHour
-        var cursor = max(currentSlot, startHour * 4)
-        var placed = 0
-        for item in leftovers(tasks: tasks) {
-            while cursor < DayPlan.slotsPerDay, isBusy(cursor) || plan.block(at: cursor) != nil { cursor += 1 }
-            guard cursor < DayPlan.slotsPerDay else { break }
-            let length = min(item.length, freeSlots(after: cursor, excluding: nil))
-            let title = tasks.first { $0.id == item.taskId }?.title
-            plan.blocks.append(
-                TimeBlock(taskId: item.taskId, startSlot: cursor, length: length, title: title, isDone: false))
-            cursor += length
-            placed += 1
+        undoable {
+            let startHour = UserDefaults.standard.object(forKey: Self.startHourKey) as? Int ?? Self.defaultStartHour
+            var cursor = max(currentSlot, startHour * 4)
+            var placed = 0
+            for item in leftovers(tasks: tasks) {
+                while cursor < DayPlan.slotsPerDay, isBusy(cursor) || plan.block(at: cursor) != nil { cursor += 1 }
+                guard cursor < DayPlan.slotsPerDay else { break }
+                let length = min(item.length, freeSlots(after: cursor, excluding: nil))
+                let title = tasks.first { $0.id == item.taskId }?.title
+                plan.blocks.append(
+                    TimeBlock(taskId: item.taskId, startSlot: cursor, length: length, title: title, isDone: false))
+                cursor += length
+                placed += 1
+            }
+            if placed > 0 { save() }
+            return placed
         }
-        if placed > 0 { save() }
-        return placed
     }
 
     /// slot から数えて、他のブロックか予定にぶつかるまで何マス空いているか
