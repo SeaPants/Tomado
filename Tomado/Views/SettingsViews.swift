@@ -354,6 +354,9 @@ struct GeneralSettingsTab: View {
     @AppStorage(UpdateChecker.enabledKey) private var checkForUpdates = true
     @AppStorage("appLanguage") private var language = "system"
     @State private var languageChanged = false
+    @AppStorage(AutomationServer.enabledKey) private var automation = false
+    @AppStorage(AutomationServer.shareTitlesKey) private var sharesTitles = false
+    @State private var copiedCommand = false
 
     var body: some View {
         Form {
@@ -396,6 +399,32 @@ struct GeneralSettingsTab: View {
                 }
             }
 
+            Section(String(localized: "settings.automation")) {
+                Toggle(isOn: $automation) {
+                    Text(String(localized: "settings.automation.enabled"))
+                    Text(String(localized: "settings.automation.help"))
+                }
+                .onChange(of: automation) { _, _ in TomadoAppDelegate.shared?.applyAutomation() }
+                if automation {
+                    Toggle(isOn: $sharesTitles) {
+                        Text(String(localized: "settings.automation.titles"))
+                        Text(String(localized: "settings.automation.titles.help"))
+                    }
+                    LabeledContent {
+                        Button(copiedCommand
+                            ? String(localized: "settings.automation.copied") : String(localized: "settings.automation.copy")
+                        ) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(Self.claudeCodeCommand, forType: .string)
+                            copiedCommand = true
+                        }
+                    } label: {
+                        Text(verbatim: "Claude Code")
+                        Text(String(localized: "settings.automation.claudeCode"))
+                    }
+                }
+            }
+
             Section {
                 Picker(String(localized: "settings.language"), selection: $language) {
                     Text(String(localized: "settings.language.system")).tag("system")
@@ -419,5 +448,11 @@ struct GeneralSettingsTab: View {
         }
         .formStyle(.grouped)
         .frame(width: settingsWidth, height: 650)
+    }
+
+    /// アプリに同梱した `tomado` を MCP サーバーとして登録するコマンド
+    private static var claudeCodeCommand: String {
+        let tool = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/tomado").path
+        return "claude mcp add --scope user tomado -- '\(tool.replacingOccurrences(of: "'", with: "'\\''"))' mcp"
     }
 }

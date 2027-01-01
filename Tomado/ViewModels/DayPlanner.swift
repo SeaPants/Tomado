@@ -555,6 +555,52 @@ public final class DayPlanner: ObservableObject {
         }
     }
 
+    /// いくつかの操作を 1 回の ⌘Z にまとめる。途中で失敗したら、全部やらなかったことにする
+    func arrange<T>(_ edit: () throws -> T) throws -> T {
+        let before = plan.blocks
+        return try undoable {
+            Result { try edit() }.mapError { error in
+                if plan.blocks != before {
+                    plan.blocks = before
+                    save()
+                }
+                return error
+            }
+        }.get()
+    }
+
+    /// 空いているところにだけ置く（place と違い、縮めたり差し替えたりしない）
+    /// - Parameter slot: nil なら、今から先で length が収まる最初の場所
+    func insert(taskId: String, title: String, at slot: Int?, length: Int) -> TimeBlock? {
+        let candidates = slot.map { $0..<$0 + 1 } ?? currentSlot..<DayPlan.slotsPerDay
+        guard length > 0, let start = candidates.first(where: { isFree($0, length: length) }) else { return nil }
+        let block = TimeBlock(taskId: taskId, startSlot: start, length: length, title: title, isDone: false)
+        undoable {
+            plan.blocks.append(block)
+            save()
+        }
+        return block
+    }
+
+    /// 場所と長さを一度に変える。収まらなければ何もしない
+    func rearrange(blockId: String, to slot: Int, length: Int) -> Bool {
+        guard length > 0, isFree(slot, length: length, excluding: blockId),
+              let index = plan.blocks.firstIndex(where: { $0.id == blockId }) else { return false }
+        undoable {
+            plan.blocks[index].startSlot = slot
+            plan.blocks[index].length = length
+            save()
+        }
+        return true
+    }
+
+    private func isFree(_ slot: Int, length: Int, excluding blockId: String? = nil) -> Bool {
+        let end = slot + length
+        guard slot >= 0, end <= DayPlan.slotsPerDay else { return false }
+        return !plan.blocks.contains { $0.id != blockId && $0.startSlot < end && slot < $0.endSlot }
+            && !busy.contains { $0.startSlot < end && slot < $0.endSlot }
+    }
+
     /// 今から先で最初に空いているマスに置く。ドラッグを使わずに計画に入れるための道
     /// - Returns: 置いたマス（空きが無ければ nil）
     @discardableResult

@@ -7,5 +7,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/home"
 sed 's/^@main//' Tomado/TomadoApp.swift > "$work/AppNoMain.swift"
 find Tomado -name '*.swift' ! -name TomadoApp.swift -print0 |
-    xargs -0 swiftc -enable-bare-slash-regex -o "$work/tests" "$work/AppNoMain.swift" Tests/main.swift
-CFFIXED_USER_HOME="$work/home" "$work/tests"
+    xargs -0 swiftc -enable-bare-slash-regex -o "$work/tests" "$work/AppNoMain.swift" Tests/*.swift
+# 本物の `tomado` コマンドから、テスト中のアプリの受け口を呼ぶ
+swiftc -enable-bare-slash-regex -o "$work/tomado" CLI/*.swift
+CFFIXED_USER_HOME="$work/home" TOMADO_CLI="$work/tomado" "$work/tests"

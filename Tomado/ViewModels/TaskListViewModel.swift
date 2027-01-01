@@ -806,6 +806,13 @@ public class TaskListViewModel: ObservableObject {
         save()
     }
 
+    /// 外のツールの目印を付ける
+    func setKey(_ key: String, forTaskId taskId: String) {
+        guard let index = taskList.tasks.firstIndex(where: { $0.id == taskId }) else { return }
+        taskList.tasks[index].key = key
+        save()
+    }
+
     /// 書き出しで nextStep をメモと見分ける印
     private static let nextStepMark = "→ "
 

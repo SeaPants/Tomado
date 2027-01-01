@@ -123,6 +123,33 @@ Notes:
 - **Strict Break** leaves recesses longer than 20 minutes alone, so lunch stays yours.
 - The schedule applies **every day**. Use ⌘⇧K to switch it off on days you are not on it.
 
+## Command Line and AI
+
+You can use Tomado from scripts, and from AI apps such as Claude. Turn on **Settings → General → Other Tools and AI** first. Tomado must be open.
+
+The Homebrew version adds the `tomado` command for you. Otherwise, use its full path: `/Applications/Tomado.app/Contents/Helpers/tomado`.
+
+```sh
+tomado list --json                        # open tasks
+tomado add "Write the report" --due 1/15
+tomado import tasks.json --dry-run        # see what would be added, then run without --dry-run
+tomado plan add ID --at 14:00 --for 45
+tomado start ID
+tomado report --days 7 --json             # time worked per task
+```
+
+`tomado help` lists everything. `import` reads a JSON list such as `[{"title": "Paper", "key": "repo#12", "children": [{"title": "Draft"}]}]`. Tasks that already exist are skipped, so you can run it again. A task with a `key` is not added twice, even after it is done.
+
+**Claude Code**: run `tomado skill --install` to teach it the command. To connect with MCP instead, use **Copy Command** in the settings and paste it into Terminal.
+
+**Other MCP apps**, such as Claude Desktop: set the command to `/Applications/Tomado.app/Contents/Helpers/tomado` with the argument `mcp`.
+
+What these tools can and cannot do:
+
+- They cannot delete tasks. ⌘Z undoes changes to tasks and the plan, one command at a time.
+- They do not see the titles of your calendar events, only which times are taken. They see window titles only if you turn that on.
+- Only programs running as you on this Mac can connect. What an AI app reads may be sent to its provider.
+
 ## Import/Export Format
 
 Tasks use Markdown checkbox format. Priority is indicated by trailing `!` marks.

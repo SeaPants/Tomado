@@ -5107,6 +5107,150 @@
           }
         }
       }
+    },
+    "toast.automation" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Changed by a connected tool (⌘Z to undo)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "外部ツールが変更しました（⌘Z で戻せます）"
+          }
+        }
+      }
+    },
+    "settings.automation" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Other Tools and AI"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ほかのツールと AI"
+          }
+        }
+      }
+    },
+    "settings.automation.enabled" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Let tools on this Mac use Tomado"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この Mac のツールから Tomado を使えるようにする"
+          }
+        }
+      }
+    },
+    "settings.automation.help" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lets the tomado command and AI apps such as Claude read your tasks, plan, and work times, add and edit tasks, and run the timer. They cannot delete tasks, and you can undo their changes to tasks and the plan with ⌘Z. What an AI app reads may be sent to its provider."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "tomado コマンドや Claude などの AI アプリが、タスク・計画・作業時間を読み、タスクの追加や編集、タイマーの操作をできるようになります。タスクを消すことはできず、タスクと計画の変更は ⌘Z で戻せます。AI アプリが読んだ内容は、その提供元に送られることがあります。"
+          }
+        }
+      }
+    },
+    "settings.automation.titles" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Include window titles in reports"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作業時間の集計にウィンドウのタイトルも含める"
+          }
+        }
+      }
+    },
+    "settings.automation.titles.help" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Titles can show page names and file names. Off: for work that is not in a task, only the total time is shared."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ページ名やファイル名が分かることがあります。オフなら、タスクに入れていない作業は合計時間だけを渡します。"
+          }
+        }
+      }
+    },
+    "settings.automation.claudeCode" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paste the command into Terminal to connect."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コマンドをターミナルに貼り付けると接続できます。"
+          }
+        }
+      }
+    },
+    "settings.automation.copy" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copy Command"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コマンドをコピー"
+          }
+        }
+      }
+    },
+    "settings.automation.copied" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copied"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "コピーしました"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

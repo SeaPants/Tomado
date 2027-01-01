@@ -6,7 +6,36 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		0C11AA07F0000000000000C1 /* tomado in Embed CLI */ = {isa = PBXBuildFile; fileRef = 0C11AA09F0000000000000C1 /* tomado */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		0C11AA06F0000000000000C1 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 06B068742DE6F78F003920C1 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 0C11AA01F0000000000000C1;
+			remoteInfo = TomadoCLI;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		0C11AA10F0000000000000C1 /* Embed CLI */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1;
+			files = (
+				0C11AA07F0000000000000C1 /* tomado in Embed CLI */,
+			);
+			name = "Embed CLI";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
+		0C11AA09F0000000000000C1 /* tomado */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = tomado; sourceTree = BUILT_PRODUCTS_DIR; };
 		06B0687C2DE6F78F003920C1 /* Tomado.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Tomado.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -29,10 +58,22 @@
 			path = Tomado;
 			sourceTree = "<group>";
 		};
+		0C11AA03F0000000000000C1 /* CLI */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = CLI;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		06B068792DE6F78F003920C1 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		0C11AA05F0000000000000C1 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -46,6 +87,7 @@
 			isa = PBXGroup;
 			children = (
 				06B0687E2DE6F78F003920C1 /* Tomado */,
+				0C11AA03F0000000000000C1 /* CLI */,
 				06B0687D2DE6F78F003920C1 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -54,6 +96,7 @@
 			isa = PBXGroup;
 			children = (
 				06B0687C2DE6F78F003920C1 /* Tomado.app */,
+				0C11AA09F0000000000000C1 /* tomado */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -68,10 +111,12 @@
 				06B068782DE6F78F003920C1 /* Sources */,
 				06B068792DE6F78F003920C1 /* Frameworks */,
 				06B0687A2DE6F78F003920C1 /* Resources */,
+				0C11AA10F0000000000000C1 /* Embed CLI */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				0C11AA08F0000000000000C1 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				06B0687E2DE6F78F003920C1 /* Tomado */,
@@ -82,6 +127,27 @@
 			productName = Tomado;
 			productReference = 06B0687C2DE6F78F003920C1 /* Tomado.app */;
 			productType = "com.apple.product-type.application";
+		};
+		0C11AA01F0000000000000C1 /* TomadoCLI */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 0C11AA13F0000000000000C1 /* Build configuration list for PBXNativeTarget "TomadoCLI" */;
+			buildPhases = (
+				0C11AA04F0000000000000C1 /* Sources */,
+				0C11AA05F0000000000000C1 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				0C11AA03F0000000000000C1 /* CLI */,
+			);
+			name = TomadoCLI;
+			packageProductDependencies = (
+			);
+			productName = TomadoCLI;
+			productReference = 0C11AA09F0000000000000C1 /* tomado */;
+			productType = "com.apple.product-type.tool";
 		};
 /* End PBXNativeTarget section */
 
@@ -114,6 +180,7 @@
 			projectRoot = "";
 			targets = (
 				06B0687B2DE6F78F003920C1 /* Tomado */,
+				0C11AA01F0000000000000C1 /* TomadoCLI */,
 			);
 		};
 /* End PBXProject section */
@@ -136,7 +203,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		0C11AA04F0000000000000C1 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		0C11AA08F0000000000000C1 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 0C11AA01F0000000000000C1 /* TomadoCLI */;
+			targetProxy = 0C11AA06F0000000000000C1 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		06B0689C2DE6F792003920C1 /* Debug */ = {
@@ -333,6 +415,40 @@
 			};
 			name = Release;
 		};
+		0C11AA11F0000000000000C1 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.koike.tomado.cli;
+				PRODUCT_MODULE_NAME = TomadoCLI;
+				PRODUCT_NAME = tomado;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		0C11AA12F0000000000000C1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "-";
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				PRODUCT_BUNDLE_IDENTIFIER = app.koike.tomado.cli;
+				PRODUCT_MODULE_NAME = TomadoCLI;
+				PRODUCT_NAME = tomado;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -350,6 +466,15 @@
 			buildConfigurations = (
 				06B0689F2DE6F792003920C1 /* Debug */,
 				06B068A02DE6F792003920C1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		0C11AA13F0000000000000C1 /* Build configuration list for PBXNativeTarget "TomadoCLI" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				0C11AA11F0000000000000C1 /* Debug */,
+				0C11AA12F0000000000000C1 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

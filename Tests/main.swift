@@ -540,6 +540,7 @@ final class Fake {
             && UpdateChecker.versionToAnnounce(latest: "2.1.0", current: "2.0.0", dismissed: "2.1.0") == nil
             && UpdateChecker.versionToAnnounce(latest: "2.1.0", current: "2.1.0", dismissed: nil) == nil,
         "update announced once")
+    automationTests()
     print("fails:", fails)
 }
 NSApplication.shared.setActivationPolicy(.prohibited)

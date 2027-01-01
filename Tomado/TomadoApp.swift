@@ -75,6 +75,7 @@ final class TomadoAppDelegate: NSObject, NSApplicationDelegate, ObservableObject
         applyStatusBar()
         GlobalShortcuts.shared.apply()
         arrowKeys.start()
+        applyAutomation()
         UpdateChecker.shared.start()
         if LegacyData.outcome == .unreadable {
             askAboutUnreadableData()
@@ -101,10 +102,19 @@ final class TomadoAppDelegate: NSObject, NSApplicationDelegate, ObservableObject
 
     func applyStatusBar() { statusBar.apply() }
 
+    /// `tomado` コマンドと MCP の受け口を、設定に合わせて開け閉めする
+    func applyAutomation() {
+        let commands = AutomationCommands(timer: pomodoroTimer, taskList: taskListViewModel, planner: dayPlanner) {
+            CommandHub.shared.toasts.send(String(localized: "toast.automation"))
+        }
+        AutomationServer.shared.apply { commands.handle($0) }
+    }
+
     func toggleTimer() { pomodoroTimer.toggle() }
 
     func applicationWillTerminate(_ notification: Notification) {
         AppTracker.shared.finish()
+        AutomationServer.shared.stop()
     }
 
     func isMinimalWindow(_ window: NSWindow) -> Bool { minimalController.owns(window) }
