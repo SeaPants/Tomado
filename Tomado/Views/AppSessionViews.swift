@@ -90,18 +90,6 @@ enum AppSessionActions {
         assign(sessions, to: ids, planner: planner, taskListVM: taskListVM)
     }
 
-    /// ここまでの記録はそのままにして、続きから別のタスクに入れる
-    static func switchFromNow(_ session: AppSession, to taskId: String, taskListVM: TaskListViewModel) {
-        let key = session.key
-        let restore = follow([taskId], for: session)
-        AppTracker.shared.split(key)
-        taskListVM.registerUndo {
-            restore()
-            AppTracker.shared.split(key)
-        }
-        CommandHub.shared.toasts.send(String(localized: "toast.trackSwitched"))
-    }
-
     static func delete(_ sessions: [AppSession], planner: DayPlanner, taskListVM: TaskListViewModel) {
         guard let key = sessions.first?.key else { return }
         let ids = Set(sessions.map(\.id))
@@ -154,7 +142,6 @@ struct SessionPopover: View {
     let planner: DayPlanner
     @ObservedObject var taskListVM: TaskListViewModel
     let onClose: () -> Void
-    @State private var isFromNow = false
     @State private var newName: String?  // 新しい入れ先の名前を付けている途中
     @State private var isNamingWork = false  // 付けているのは、いつもの作業の名前
     @FocusState private var isNaming: Bool
@@ -169,15 +156,12 @@ struct SessionPopover: View {
                 }
                 TaskPicker(
                     tasks: taskListVM.tasksInHierarchyOrder(), currentId: taskListVM.currentTask?.id,
-                    selected: isFromNow ? [] : first.taskIds, works: RegularWork.active,
+                    selected: first.taskIds, works: RegularWork.active,
                     onAddWork: {
                         isNamingWork = true
                         newName = first.title == nil ? first.appName : ""
                     }
                 ) { pick($0, first: first) }
-                if !first.taskIds.isEmpty {
-                    Toggle(String(localized: "track.fromNow"), isOn: $isFromNow)
-                }
                 Divider()
                 if let name = newName {
                     HStack {
@@ -240,11 +224,6 @@ struct SessionPopover: View {
 
     /// 初めて選んだら閉じる。もうタスクに入っているときは、複数選べるよう開いたままにする
     private func pick(_ taskId: String, first: AppSession) {
-        if isFromNow {
-            AppSessionActions.switchFromNow(first, to: taskId, taskListVM: taskListVM)
-            onClose()
-            return
-        }
         AppSessionActions.toggle(sessions, taskId: taskId, planner: planner, taskListVM: taskListVM)
         if RegularWork.isId(taskId) || !first.taskIds.contains(where: { !RegularWork.isId($0) }) { onClose() }
     }

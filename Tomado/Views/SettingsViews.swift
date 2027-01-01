@@ -356,7 +356,7 @@ struct GeneralSettingsTab: View {
     @State private var languageChanged = false
     @AppStorage(AutomationServer.enabledKey) private var automation = false
     @AppStorage(AutomationServer.shareTitlesKey) private var sharesTitles = false
-    @State private var copiedCommand = false
+    @State private var hasCopied = false
 
     var body: some View {
         Form {
@@ -411,16 +411,14 @@ struct GeneralSettingsTab: View {
                         Text(String(localized: "settings.automation.titles.help"))
                     }
                     LabeledContent {
-                        Button(copiedCommand
-                            ? String(localized: "settings.automation.copied") : String(localized: "settings.automation.copy")
-                        ) {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(Self.claudeCodeCommand, forType: .string)
-                            copiedCommand = true
+                        Menu(hasCopied ? String(localized: "settings.automation.copied") : String(localized: "settings.automation.copy")) {
+                            Button(String(localized: "settings.automation.copy.json")) { copy(Self.mcpConfiguration) }
+                            Button(String(localized: "settings.automation.copy.claudeCode")) { copy(Self.claudeCodeCommand) }
                         }
+                        .fixedSize()
                     } label: {
-                        Text(verbatim: "Claude Code")
-                        Text(String(localized: "settings.automation.claudeCode"))
+                        Text(String(localized: "settings.automation.connect"))
+                        Text(String(localized: "settings.automation.connect.help"))
                     }
                 }
             }
@@ -450,9 +448,22 @@ struct GeneralSettingsTab: View {
         .frame(width: settingsWidth, height: 650)
     }
 
-    /// アプリに同梱した `tomado` を MCP サーバーとして登録するコマンド
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        hasCopied = true
+    }
+
+    private static var toolPath: String { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/tomado").path }
+
+    /// 多くの MCP 対応アプリが読む形の設定
+    private static var mcpConfiguration: String {
+        let value = ["mcpServers": ["tomado": ["command": toolPath, "args": ["mcp"]] as [String: Any]]]
+        let data = try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
+        return data.map { String(decoding: $0, as: UTF8.self) } ?? ""
+    }
+
     private static var claudeCodeCommand: String {
-        let tool = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/tomado").path
-        return "claude mcp add --scope user tomado -- '\(tool.replacingOccurrences(of: "'", with: "'\\''"))' mcp"
+        "claude mcp add --scope user tomado -- '\(toolPath.replacingOccurrences(of: "'", with: "'\\''"))' mcp"
     }
 }

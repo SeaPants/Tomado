@@ -141,9 +141,9 @@ tomado report --days 7 --json             # タスクごとの作業時間
 
 すべての使い方は `tomado help` で見られます。`import` は `[{"title": "論文", "key": "repo#12", "children": [{"title": "下書き"}]}]` のような JSON を読みます。すでにあるタスクは飛ばすので、何度実行しても重複しません。`key` を付けたタスクは、完了した後でも二重に追加されません。
 
-**Claude Code**: `tomado skill --install` を実行すると、コマンドの使い方を覚えます。MCP でつなぐなら、設定の **コマンドをコピー** を押してターミナルに貼り付けてください。
+**AI アプリ**: MCP に対応したアプリなら、どれでもつなげます。設定の **設定をコピー** で JSON をコピーし、アプリの MCP の設定に貼り付けてください。項目ごとに入力するアプリでは、コマンドに `/Applications/Tomado.app/Contents/Helpers/tomado`、引数に `mcp` を指定します。Claude Code には、ターミナルに貼り付けるコマンドも用意しています。
 
-**ほかの MCP 対応アプリ**（Claude Desktop など）: コマンドに `/Applications/Tomado.app/Contents/Helpers/tomado`、引数に `mcp` を指定します。
+**コマンドを実行できる AI**: `tomado skill` で、AI に渡せる説明書が出ます。Claude Code なら `tomado skill --install` で組み込めます。
 
 できることと、できないこと:
 

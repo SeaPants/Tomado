@@ -141,9 +141,9 @@ tomado report --days 7 --json             # time worked per task
 
 `tomado help` lists everything. `import` reads a JSON list such as `[{"title": "Paper", "key": "repo#12", "children": [{"title": "Draft"}]}]`. Tasks that already exist are skipped, so you can run it again. A task with a `key` is not added twice, even after it is done.
 
-**Claude Code**: run `tomado skill --install` to teach it the command. To connect with MCP instead, use **Copy Command** in the settings and paste it into Terminal.
+**AI apps**: any app that supports MCP can connect. In the settings, **Copy Setup** gives you JSON to paste into the app's MCP settings. If the app asks for each value instead, set the command to `/Applications/Tomado.app/Contents/Helpers/tomado` and the argument to `mcp`. For Claude Code, it also gives you a command to paste into Terminal.
 
-**Other MCP apps**, such as Claude Desktop: set the command to `/Applications/Tomado.app/Contents/Helpers/tomado` with the argument `mcp`.
+**AI that can run commands**: `tomado skill` prints instructions you can give it. For Claude Code, `tomado skill --install` puts them in place.
 
 What these tools can and cannot do:
 

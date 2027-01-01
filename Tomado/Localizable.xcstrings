@@ -3268,22 +3268,6 @@
         }
       }
     },
-    "track.fromNow" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Switch only from now on"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "これからの分だけ切り替える"
-          }
-        }
-      }
-    },
     "track.clear" : {
       "localizations" : {
         "en" : {
@@ -3344,22 +3328,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新しいタスク"
-          }
-        }
-      }
-    },
-    "toast.trackSwitched" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Switching from now on"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "今から切り替えます"
           }
         }
       }
@@ -5140,34 +5108,18 @@
         }
       }
     },
-    "settings.automation.claudeCode" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Paste the command into Terminal to connect."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "コマンドをターミナルに貼り付けると接続できます。"
-          }
-        }
-      }
-    },
     "settings.automation.copy" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Copy Command"
+            "value" : "Copy Setup"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "コマンドをコピー"
+            "value" : "設定をコピー"
           }
         }
       }
@@ -5296,6 +5248,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "メールのように、終わりのない作業のためのものです。タスクの一覧には出ず、記録と振り返りにだけ出ます。選んだアプリは、タスクに入れたときを除いて、いつもここに入ります。"
+          }
+        }
+      }
+    },
+    "settings.automation.connect" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Connect an AI App"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI アプリとつなぐ"
+          }
+        }
+      }
+    },
+    "settings.automation.connect.help" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Works with any app that supports MCP."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MCP に対応したアプリなら、どれでも使えます。"
+          }
+        }
+      }
+    },
+    "settings.automation.copy.json" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Settings for Most Apps (JSON)"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "多くのアプリ用の設定（JSON）"
+          }
+        }
+      }
+    },
+    "settings.automation.copy.claudeCode" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terminal Command for Claude Code"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Claude Code 用のターミナルコマンド"
           }
         }
       }

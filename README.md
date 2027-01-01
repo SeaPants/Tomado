@@ -60,7 +60,7 @@ Free and open source. Needs macOS 14 or later. No account.
 - **Quiet in calls.** While an app uses the microphone, Tomado makes no sound and never covers the screen.
 - **Markdown in and out.** Paste a checklist to import it, and copy your list back out.
 - **Undo.** ⌘Z brings back a deleted task or a plan you moved.
-- **Works with scripts and AI.** Add tasks, plan your day, or see your hours from the `tomado` command, Claude Code, or any MCP app. Off until you turn it on. [How it works](docs/guide.md#command-line-and-ai)
+- **Works with scripts and AI.** Add tasks, plan your day, or see your hours from the `tomado` command or any AI app that supports MCP. Off until you turn it on. [How it works](docs/guide.md#command-line-and-ai)
 - **English and Japanese.**
 
 The [guide](docs/guide.md) covers every feature and shortcut. In the app, press ⌘/ for the shortcut list.

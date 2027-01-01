@@ -245,11 +245,6 @@ final class Fake {
         check(
             p.session(id: sB.id)!.taskIds == [id("Q")] && ws("Q") == q0 && ws("A") <= 30 + 1, "undo", (ws("Q"), ws("A"))
         )
-        use("B", 120); AppSessionActions.switchFromNow(ses("B").last!, to: id("A"), taskListVM: v); tr.split("x.B");
-        use("B", 120);
-        check(
-            ses("B").last!.taskIds == [id("A")] && ses("B")[ses("B").count - 2].taskIds == [id("Q")], "switch from now",
-            ses("B").map(\.taskIds))
         use("D", 400); AppSessionActions.exclude("x.D", name: "D", planner: p, taskListVM: v); use("D", 400);
         check(ses("D").isEmpty, "excluded"); v.undo(); check(ses("D").count == 1, "undo exclude")
         // タイトルごとの記録
