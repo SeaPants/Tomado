@@ -139,6 +139,8 @@ tomado start ID
 tomado report --days 7 --json             # time worked per task
 ```
 
+> **If macOS blocks `tomado`**, allow it the same way as the app: run it once, then go to System Settings → Privacy & Security and choose **Open Anyway**. macOS asks for the command and the app separately, and again after each update, because Tomado is not notarized by Apple yet.
+
 `tomado help` lists everything. `import` reads a JSON list such as `[{"title": "Paper", "key": "repo#12", "children": [{"title": "Draft"}]}]`. Tasks that already exist are skipped, so you can run it again. A task with a `key` is not added twice, even after it is done.
 
 **AI apps**: any app that supports MCP can connect. In the settings, **Copy Setup** gives you JSON to paste into the app's MCP settings. If the app asks for each value instead, set the command to `/Applications/Tomado.app/Contents/Helpers/tomado` and the argument to `mcp`. For Claude Code, it also gives you a command to paste into Terminal.
