@@ -99,7 +99,7 @@ public struct AppSession: Identifiable, Codable, Hashable, Sendable {
     /// 窓のタイトル（選んだアプリだけ。作業の名前として使う）
     public var title: String?
     public var span: TimeSpan
-    /// 振り分けた先。1 つのアプリで複数の作業を並行していることもある
+    /// 振り分けた先（タスクか、いつもの作業）。1 つのアプリで複数のタスクを並行していることもある
     public var taskIds: [String]
     /// 入れていたが、消されたタスク。削除を取り消したら taskIds へ戻す
     public var released: [String]?

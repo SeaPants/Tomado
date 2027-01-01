@@ -18,7 +18,7 @@ final class AppTracker {
     static let enabledKey = "appTracking"
     static let idleMinutesKey = "appTrackingIdleMinutes"
     static let defaultIdleMinutes = 10
-    private static let rulesKey = "appTrackingRules"  // アプリ（＋改行＋タイトルに含む言葉） -> 振り分け先のタスク
+    private static let rulesKey = "appTrackingRules"  // アプリ（＋改行＋タイトルに含む言葉） -> 振り分け先
     private static let excludedKey = "appTrackingExcluded"  // アプリ -> 名前
 
     /// この間に戻ってくれば、離れていた間も進めていたとみなす（AI やビルドを待ちながら別の作業をするため）
@@ -61,6 +61,7 @@ final class AppTracker {
         self.planner = planner
         self.taskList = taskList
         taskSubscription = taskList.$taskList.sink { [weak self] list in self?.closeFinished(tasks: list.tasks) }
+        forgetFinishedRules()
         apply()
     }
 
@@ -122,9 +123,11 @@ final class AppTracker {
         }
         guard let last else { return }
         // スリープと日付の変わり目は、そこで区切る
-        if offset - lastOffset > Self.sleepThreshold || DayPlan.dayKey(for: last) != DayPlan.dayKey(for: now) {
+        let isNewDay = DayPlan.dayKey(for: last) != DayPlan.dayKey(for: now)
+        if offset - lastOffset > Self.sleepThreshold || isNewDay {
             push(force: true)
             open = [:]
+            if isNewDay { forgetFinishedRules() }
             return
         }
         let limit = UserDefaults.standard.object(forKey: Self.idleMinutesKey) as? Int ?? Self.defaultIdleMinutes
@@ -211,13 +214,16 @@ final class AppTracker {
             items.filter { $0.foreground >= Self.minimumForeground }
                 .map { item in
                     var session = item.session
-                    if !item.isSaved { session.taskIds = openTasks(for: session) }
+                    if !item.isSaved { session.taskIds = destinations(for: session) }
                     return session
                 }
                 .sorted { $0.span.start < $1.span.start })
     }
 
     // MARK: 振り分けの決まり
+
+    // 窓とタスクの対応は、そのタスクが終わるまでの一時的なもの。溜めないので、設定画面にも出さない。
+    // ずっと続くのは、アプリと「いつもの作業」の対応だけ（RegularWork）
 
     static var rules: [String: [String]] {
         get { UserDefaults.standard.dictionary(forKey: rulesKey) as? [String: [String]] ?? [:] }
@@ -241,10 +247,20 @@ final class AppTracker {
         return (String(key[..<index]), String(key[key.index(after: index)...]))
     }
 
-    /// 決まりのうち、まだ終わっていないタスク。長い言葉（細かい決まり）を優先し、最後にアプリ全体の決まりを見る
-    private func openTasks(for session: AppSession) -> [String] {
-        let live = Set((taskList?.taskList.tasks ?? []).filter { !$0.isCompleted }.map(\.id))
-        return Self.rules
+    /// もう効かない対応を捨てる。完了を取り消したときに元へ戻れるよう、完了した時ではなく、起動時と日付の変わり目に行う。
+    /// タイトルごとの「いつもの作業」も、ここで終わる
+    private func forgetFinishedRules() {
+        let tasks = taskList?.taskList.tasks ?? []
+        guard !tasks.isEmpty else { return }  // 読み込めなかっただけかもしれない
+        let live = Set(tasks.filter { !$0.isCompleted }.map(\.id))
+        let kept = Self.rules.mapValues { $0.filter(live.contains) }.filter { !$0.value.isEmpty }
+        if kept != Self.rules { Self.rules = kept }
+    }
+
+    /// 入れる先。終わっていないタスクとの対応（長い言葉＝細かいものを優先し、最後にアプリ全体）が無ければ、いつもの作業
+    private func destinations(for session: AppSession) -> [String] {
+        let live = Set((taskList?.taskList.tasks ?? []).filter { !$0.isCompleted }.map(\.id) + RegularWork.active.map(\.id))
+        let matched = Self.rules
             .compactMap { key, ids -> (length: Int, ids: [String])? in
                 let (appId, match) = Self.parts(of: key)
                 let ids = ids.filter(live.contains)
@@ -252,7 +268,8 @@ final class AppTracker {
                 guard let match else { return (0, ids) }
                 return session.title?.localizedCaseInsensitiveContains(match) == true ? (match.count, ids) : nil
             }
-            .max { $0.length < $1.length }?.ids ?? []
+            .max { $0.length < $1.length }?.ids
+        return matched ?? RegularWork.id(forApp: session.appId).map { [$0] } ?? []
     }
 
     /// 終わったタスクに時間が入り続けないよう、そこで区切る。続きは新しい記録になる
@@ -261,7 +278,7 @@ final class AppTracker {
         let live = Set(tasks.filter { !$0.isCompleted }.map(\.id))
         for (key, item) in open where item.isSaved {
             let assigned = planner?.session(id: item.session.id)?.taskIds ?? []
-            if assigned.contains(where: { !live.contains($0) }) { split(key) }
+            if assigned.contains(where: { !live.contains($0) && !RegularWork.isId($0) }) { split(key) }
         }
     }
 

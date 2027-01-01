@@ -245,7 +245,7 @@ final class Fake {
         check(
             p.session(id: sB.id)!.taskIds == [id("Q")] && ws("Q") == q0 && ws("A") <= 30 + 1, "undo", (ws("Q"), ws("A"))
         )
-        use("B", 120); AppSessionActions.switchFromNow("x.B", to: id("A"), taskListVM: v); tr.split("x.B");
+        use("B", 120); AppSessionActions.switchFromNow(ses("B").last!, to: id("A"), taskListVM: v); tr.split("x.B");
         use("B", 120);
         check(
             ses("B").last!.taskIds == [id("A")] && ses("B")[ses("B").count - 2].taskIds == [id("Q")], "switch from now",
@@ -280,6 +280,53 @@ final class Fake {
             let gone = ses("Web").filter { $0.title == "Repo Tomado" };
             AppSessionActions.delete(gone, planner: p, taskListVM: v); let mid = ws("Q"); v.undo();
             check(ses("Web").count == n && mid < q && ws("Q") == q, "delete and undo", (q, mid, ws("Q")))
+        }
+        do {  // いつもの作業
+            RegularWork.all = []; AppTracker.rules = [:]; p.deliverCredits(force: true)
+            use(nil, 1000); use("M", 300)
+            let mail = RegularWork.add("メール"), total = p.plan.totalWorkedSeconds, tasks = v.taskList.tasks
+            AppSessionActions.toggle(ses("M"), taskId: mail, planner: p, taskListVM: v)
+            check(
+                RegularWork.id(forApp: "x.M") == mail && p.plan.totalWorkedSeconds == total + 300 && v.taskList.tasks == tasks,
+                "regular work counts, without a task")
+            use(nil, 1000); use("M", 120)
+            check(ses("M").count == 2 && ses("M").last!.taskIds == [mail], "its app goes there by itself", ses("M"))
+            // タスクに入れている間はそちらへ。終わったら戻る
+            let reply = v.addTask(title: "返信"); spin(); use("M", 60)
+            AppSessionActions.toggle([ses("M").last!], taskId: reply, planner: p, taskListVM: v)
+            check(ses("M").last!.taskIds == [reply] && RegularWork.id(forApp: "x.M") == mail, "a task replaces it, not both", ses("M").last!.taskIds)
+            use(nil, 1000); use("M", 120)
+            check(ses("M").last!.taskIds == [reply], "follows the task for now")
+            v.completeTask(id: reply); spin(); use("M", 120)
+            check(ses("M").last!.taskIds == [mail], "back to regular work when the task is done", ses("M").last!.taskIds)
+            v.uncompleteTask(id: reply); spin(); use(nil, 1000); use("M", 120)
+            check(ses("M").last!.taskIds == [reply], "reopened task is followed again", ses("M").last!.taskIds)
+            v.completeTask(id: reply); spin()
+        }
+        do {  // 窓ごとに中身が違うアプリは、いつもの作業でも窓だけ
+            WindowTitles.apps = ["x.W": "Web"]; win("Inbox", 300)
+            let mail = RegularWork.add("メール")
+            func web(_ t: String) -> AppSession { ((p.plan.sessions ?? []).filter { $0.title == t }.max { $0.span.end < $1.span.end })! }
+            AppSessionActions.toggle([web("Inbox")], taskId: mail, planner: p, taskListVM: v)
+            win("Article", 120); use(nil, 1000); win("Inbox", 90)
+            check(RegularWork.id(forApp: "x.W") == nil && web("Article").taskIds.isEmpty && web("Inbox").taskIds == [mail], "a window does not claim the whole app")
+            v.undo(); check((p.plan.sessions ?? []).first { $0.title == "Inbox" }!.taskIds.isEmpty && AppTracker.rules["x.W\nInbox"] == nil, "undo regular work", AppTracker.rules)
+            AppSessionActions.assign([web("Inbox")], to: [mail], planner: p, taskListVM: v)
+            WindowTitles.apps = [:]
+            // 外しても、これまでの記録の名前は残る。同じ名前で足せば、同じものに戻る
+            RegularWork.rename(mail, to: "メール処理"); RegularWork.remove(mail)
+            let items = ReviewItem.items(in: [p.plan], tasks: v.taskList.tasks)
+            check(items.contains { $0.isRegular && $0.title == "メール処理" } && RegularWork.active.isEmpty && RegularWork.id(forApp: "x.M") == nil, "removed work keeps its history", items.map(\.title))
+            check(RegularWork.add("メール処理") == mail && RegularWork.all.count == 1, "same name, same work")
+            _ = v.addTask(title: "後から足す"); spin()
+            check(web("Inbox").taskIds == [mail], "task changes do not detach it")
+            // 終わったタスクとの対応は翌日に忘れる。続いているタスクのものは残す
+            let done = v.addTask(title: "済んだ"), going = v.addTask(title: "続き"); v.completeTask(id: done); spin()
+            tr.setRule([done], for: "x.1"); tr.setRule([going], for: "x.2"); tr.setRule([mail], for: "x.W\nInbox")
+            use(nil, 86_400)
+            check(AppTracker.rules == ["x.2": [going]], "finished matches are forgotten the next day", AppTracker.rules)
+            _ = p.removeSessions { $0.taskIds.contains(where: RegularWork.isId) }
+            RegularWork.all = []; AppTracker.rules = [:]
         }
         for (raw, app, want) in [
             ("host.local: Tomado", "Ghostty", "Tomado"), ("⠂ Fix bug", "Ghostty", "Fix bug"),

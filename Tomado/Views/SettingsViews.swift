@@ -9,13 +9,13 @@ final class SettingsWindowController {
 
     func show() {
         guard let timer = TomadoAppDelegate.shared?.pomodoroTimer,
-              let taskList = TomadoAppDelegate.shared?.taskListViewModel else { return }
-        if window == nil { window = makeWindow(timer: timer, taskList: taskList) }
+              let planner = TomadoAppDelegate.shared?.dayPlanner else { return }
+        if window == nil { window = makeWindow(timer: timer, planner: planner) }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
     }
 
-    private func makeWindow(timer: PomodoroTimer, taskList: TaskListViewModel) -> NSWindow {
+    private func makeWindow(timer: PomodoroTimer, planner: DayPlanner) -> NSWindow {
         let tabs = NSTabViewController()
         tabs.tabStyle = .toolbar
         func add<V: View>(_ title: String, _ icon: String, _ view: V) {
@@ -30,7 +30,7 @@ final class SettingsWindowController {
         add(String(localized: "settings.timer"), "timer", TimerSettingsTab(timer: timer))
         add(String(localized: "settings.timetable"), "calendar.badge.clock", TimetableSettingsTab(timer: timer))
         add(String(localized: "settings.planner.tab"), "calendar.day.timeline.left", PlannerSettingsTab())
-        add(String(localized: "settings.track.tab"), "clock.arrow.circlepath", TrackingSettingsTab(taskListVM: taskList))
+        add(String(localized: "settings.track.tab"), "clock.arrow.circlepath", TrackingSettingsTab(planner: planner))
         add(String(localized: "settings.general"), "gearshape", GeneralSettingsTab())
 
         let window = NSWindow(contentViewController: tabs)
@@ -332,10 +332,10 @@ struct PlannerSettingsTab: View {
 // MARK: - Tracking
 
 struct TrackingSettingsTab: View {
-    let taskListVM: TaskListViewModel
+    let planner: DayPlanner
 
     var body: some View {
-        Form { AppTrackingSettings(taskListVM: taskListVM) }
+        Form { AppTrackingSettings(planner: planner) }
             .formStyle(.grouped)
             .frame(width: settingsWidth, height: 660)
     }

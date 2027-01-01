@@ -5,6 +5,8 @@ struct TaskPicker: View {
     let tasks: [TodoTask]  // 階層順の未完了タスク
     let currentId: String?
     let selected: [String]
+    var works: [RegularWork] = []  // いつもの作業
+    var onAddWork: () -> Void = {}
     let onPick: (String) -> Void
 
     @State private var query = ""
@@ -34,13 +36,17 @@ struct TaskPicker: View {
     var body: some View {
         let isSearching = !query.trimmingCharacters(in: .whitespaces).isEmpty
         let found = isSearching ? Self.matches(tasks, query: query) : tasks
+        let foundWorks = isSearching ? works.filter { $0.name.localizedCaseInsensitiveContains(query.trimmingCharacters(in: .whitespaces)) } : works
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
                 Image(systemName: "magnifyingglass").foregroundColor(.secondary)
                 TextField(String(localized: "picker.search"), text: $query)
                     .textFieldStyle(.plain)
                     .focused($isFocused)
-                    .onSubmit { if isSearching, let first = found.first { pick(first) } }
+                    .onSubmit {
+                        guard isSearching else { return }
+                        if let first = foundWorks.first { onPick(first.id) } else if let first = found.first { pick(first) }
+                    }
             }
             .padding(6)
             .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
@@ -51,8 +57,25 @@ struct TaskPicker: View {
                         ForEach(suggestions) { row($0, section: "s", isIndented: false) }
                         Divider().padding(.vertical, 4)
                     }
+                    if !isSearching || !foundWorks.isEmpty {
+                        Text(String(localized: "regular.title"))
+                            .font(.system(size: 10, weight: .medium)).foregroundColor(.secondary)
+                            .padding(.leading, 20).padding(.bottom, 2)
+                            .accessibilityAddTraits(.isHeader)
+                        ForEach(foundWorks) { work in
+                            button(work.id, isSelected: selected.contains(work.id)) { onPick(work.id) } label: {
+                                Text(work.name).lineLimit(1)
+                            }
+                        }
+                        if !isSearching {
+                            button("add", isSelected: false, action: onAddWork) {
+                                Text(String(localized: "regular.new")).foregroundColor(.secondary)
+                            }
+                        }
+                        Divider().padding(.vertical, 4)
+                    }
                     ForEach(found) { row($0, section: "a", isIndented: !isSearching) }
-                    if found.isEmpty {
+                    if found.isEmpty, foundWorks.isEmpty {
                         Text(String(localized: "picker.none")).foregroundColor(.secondary).padding(6)
                     }
                 }
@@ -70,16 +93,22 @@ struct TaskPicker: View {
     }
 
     private func row(_ task: TodoTask, section: String, isIndented: Bool) -> some View {
-        let isSelected = selected.contains(task.id)
-        let rowId = section + task.id
         // 字下げで親が分からないところでは、親の名前を添える
         let parent = isIndented ? nil : task.parentId.flatMap { id in tasks.first { $0.id == id }?.title }
-        return Button { pick(task) } label: {
+        return button(section + task.id, isSelected: selected.contains(task.id)) { pick(task) } label: {
+            if isIndented { Color.clear.frame(width: CGFloat(task.indentLevel) * 12, height: 1) }
+            Text(task.title).lineLimit(1)
+            if let parent { Text(parent).font(.system(size: 10)).foregroundColor(.secondary).lineLimit(1) }
+        }
+    }
+
+    private func button(
+        _ rowId: String, isSelected: Bool, action: @escaping () -> Void, @ViewBuilder label: () -> some View
+    ) -> some View {
+        Button(action: action) {
             HStack(spacing: 4) {
                 Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).opacity(isSelected ? 1 : 0).frame(width: 12)
-                if isIndented { Color.clear.frame(width: CGFloat(task.indentLevel) * 12, height: 1) }
-                Text(task.title).lineLimit(1)
-                if let parent { Text(parent).font(.system(size: 10)).foregroundColor(.secondary).lineLimit(1) }
+                label()
                 Spacer(minLength: 0)
             }
             .padding(.vertical, 4)

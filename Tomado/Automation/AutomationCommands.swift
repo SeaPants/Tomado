@@ -434,9 +434,11 @@ struct AutomationCommands {
                 "workedSeconds": plans.reduce(0) { $0 + $1.totalWorkedSeconds },
                 // どのタスクにも入れていない自動記録。中身は、設定で許したときだけ渡す
                 "unsortedSeconds": plans.reduce(0) { $0 + $1.unsortedSeconds },
-                "tasks": items.filter { !$0.isUnsorted }.map {
+                "tasks": items.filter { !$0.isUnsorted && !$0.isRegular }.map {
                     ["id": $0.id, "title": DueDate.titleWithoutDate($0.title), "seconds": $0.seconds] as JSON
                 },
+                // いつもの作業（メールなど）。タスクではないので、ID は渡さない
+                "regularWork": items.filter(\.isRegular).map { ["name": $0.title, "seconds": $0.seconds] as JSON },
             ]
             if sharesTitles {
                 result["unsorted"] = items.filter(\.isUnsorted).map {

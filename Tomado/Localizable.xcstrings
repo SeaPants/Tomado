@@ -3241,13 +3241,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The log is kept as is. Put an entry into a task to add it to work time; the same work then goes there by itself."
+            "value" : "The log is kept as is. Put an entry into a task, and the same work goes there until the task is done."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このままでも記録は残ります。タスクに入れると作業時間に加わり、同じ作業は次から自動で入ります。"
+            "value" : "このままでも記録は残ります。タスクに入れると作業時間に加わり、同じ作業は、そのタスクが終わるまで自動で入ります。"
           }
         }
       }
@@ -3257,13 +3257,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Add to Task"
+            "value" : "Sort"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "タスクに入れる"
+            "value" : "入れ先を選ぶ"
           }
         }
       }
@@ -3289,13 +3289,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Remove from Task"
+            "value" : "Remove"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "タスクから外す"
+            "value" : "外す"
           }
         }
       }
@@ -3508,54 +3508,6 @@
         }
       }
     },
-    "settings.track.rules" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Matching Tasks"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "タスクとの対応"
-          }
-        }
-      }
-    },
-    "settings.track.rules.empty" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "None yet. Pick a task for tracked time and it appears here."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "まだありません。記録にタスクを選ぶと、ここに並びます。"
-          }
-        }
-      }
-    },
-    "settings.track.rules.help" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Titles containing the text go to that task. Changes apply from now on."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "欄の言葉をタイトルに含むものが、そのタスクに入ります。変更は、これからの記録に効きます。"
-          }
-        }
-      }
-    },
     "settings.track.excluded.empty" : {
       "localizations" : {
         "en" : {
@@ -3712,22 +3664,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "同じアプリの中の作業を、タイトルごとに分けて記録します。ページ名や件名も、この Mac の中に 30 日分残ります。"
-          }
-        }
-      }
-    },
-    "settings.track.match" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Text in the title"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "タイトルに含む言葉"
           }
         }
       }
@@ -4057,13 +3993,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tasks %1$@ + unsorted %2$@"
+            "value" : "Work %1$@ + unsorted %2$@"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "タスク %1$@ ＋ 未整理 %2$@"
+            "value" : "作業 %1$@ ＋ 未整理 %2$@"
           }
         }
       }
@@ -4073,13 +4009,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Tasks"
+            "value" : "Tasks and regular work"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "タスク"
+            "value" : "タスクといつもの作業"
           }
         }
       }
@@ -4089,13 +4025,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Unsorted (not in a task)"
+            "value" : "Unsorted"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "未整理（タスクに入れていない記録）"
+            "value" : "未整理"
           }
         }
       }
@@ -5248,6 +5184,118 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "コピーしました"
+          }
+        }
+      }
+    },
+    "regular.title" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Regular Work"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "いつもの作業"
+          }
+        }
+      }
+    },
+    "regular.name" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Name of the work"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "作業の名前"
+          }
+        }
+      }
+    },
+    "regular.placeholder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Email, meetings…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メール、打ち合わせなど"
+          }
+        }
+      }
+    },
+    "regular.add" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Add"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "追加"
+          }
+        }
+      }
+    },
+    "regular.new" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New Regular Work…"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "いつもの作業を追加…"
+          }
+        }
+      }
+    },
+    "regular.chooseApps" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Apps"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アプリを選ぶ"
+          }
+        }
+      }
+    },
+    "regular.help" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For work that never ends, such as email. It stays out of your task list and appears only in the log and the review. The apps you choose here always go to it, unless you put them into a task."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メールのように、終わりのない作業のためのものです。タスクの一覧には出ず、記録と振り返りにだけ出ます。選んだアプリは、タスクに入れたときを除いて、いつもここに入ります。"
           }
         }
       }

@@ -107,6 +107,11 @@ import Foundation
     UserDefaults.standard.set(true, forKey: AutomationServer.shareTitlesKey)
     check(reportText().contains("Secret page"), "automation: titles when allowed")
     UserDefaults.standard.removeObject(forKey: AutomationServer.shareTitlesKey)
+    let work = RegularWork.add("Email")
+    planner.upsertSessions([AppSession(appId: "m", appName: "Mail", span: TimeSpan(start: start, end: start.addingTimeInterval(120)), taskIds: [work])])
+    let regular = ok("report")["regularWork"] as? [[String: Any]] ?? []
+    check(regular.contains { $0["name"] as? String == "Email" && $0["seconds"] as? Int == 120 } && !reportText().contains("regular:"), "automation: regular work in the report", regular)
+    RegularWork.all = []
     check(code("report", ["from": "2031-01-02", "to": "2031-01-01"]) == "invalid_argument", "automation: backwards range")
     check(String(decoding: commands.handle(Data("junk".utf8)), as: UTF8.self).contains("invalid_request"), "automation: junk request")
 

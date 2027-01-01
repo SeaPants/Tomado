@@ -22,7 +22,7 @@ enum AppSessionText {
 
     /// - Parameter remembered: 一覧から片付けたタスクの題名
     static func titles(_ ids: [String], tasks: [TodoTask], remembered: [String: String]? = nil) -> String {
-        ids.compactMap { id in tasks.first { $0.id == id }?.title ?? remembered?[id] }.joined(separator: ", ")
+        ids.compactMap { id in RegularWork.name(of: id) ?? tasks.first { $0.id == id }?.title ?? remembered?[id] }.joined(separator: ", ")
     }
 }
 
@@ -30,23 +30,41 @@ enum AppSessionText {
 @MainActor
 enum AppSessionActions {
     private static func change(
-        _ changes: [String: [String]], rule: [String], key: String, planner: DayPlanner, taskListVM: TaskListViewModel
+        _ changes: [String: [String]], rule: [String], for session: AppSession, planner: DayPlanner,
+        taskListVM: TaskListViewModel
     ) {
         let before = changes.keys.reduce(into: [String: [String]]()) { $0[$1] = planner.session(id: $1)?.taskIds ?? [] }
-        let oldRule = AppTracker.shared.rule(for: key)
-        AppTracker.shared.setRule(rule, for: key)
+        let restore = follow(rule, for: session)
         planner.setSessionTasks(changes)
         taskListVM.registerUndo {
-            AppTracker.shared.setRule(oldRule, for: key)
+            restore()
             planner.setSessionTasks(before)
+        }
+    }
+
+    /// これからの分も同じところへ入るようにする。タスクなら終わるまで、いつもの作業ならアプリごとずっと。
+    /// ブラウザのように窓ごとに中身が違うものは、いつもの作業でもその窓だけ、その日の間だけにする
+    /// - Returns: 元に戻す操作
+    private static func follow(_ ids: [String], for session: AppSession) -> () -> Void {
+        let key = session.key, appId = session.appId
+        let oldRule = AppTracker.shared.rule(for: key), oldWork = RegularWork.id(forApp: appId)
+        if let work = ids.first(where: RegularWork.isId), session.title == nil, WindowTitles.apps[appId] == nil {
+            AppTracker.shared.setRule([], for: key)
+            RegularWork.setApp(appId, to: work)
+        } else {
+            AppTracker.shared.setRule(ids, for: key)
+        }
+        return {
+            AppTracker.shared.setRule(oldRule, for: key)
+            if RegularWork.id(forApp: appId) != oldWork { RegularWork.setApp(appId, to: oldWork) }
         }
     }
 
     /// まとまり（同じ作業・同じ振り分け先）ごと、振り分け先を決める
     static func assign(_ sessions: [AppSession], to taskIds: [String], planner: DayPlanner, taskListVM: TaskListViewModel) {
-        guard let key = sessions.first?.key else { return }
+        guard let first = sessions.first else { return }
         change(
-            sessions.reduce(into: [:]) { $0[$1.id] = taskIds }, rule: taskIds, key: key,
+            sessions.reduce(into: [:]) { $0[$1.id] = taskIds }, rule: taskIds, for: first,
             planner: planner, taskListVM: taskListVM)
     }
 
@@ -61,20 +79,24 @@ enum AppSessionActions {
         planner.setSessionTasks(sessions.reduce(into: [:]) { $0[$1.id] = [taskId] })
     }
 
-    /// 振り分け先を足す・外す
+    /// 振り分け先を足す・外す。同じ時間を二重に数えないよう、いつもの作業はタスクと並べず、入れ替える
     static func toggle(_ sessions: [AppSession], taskId: String, planner: DayPlanner, taskListVM: TaskListViewModel) {
         var ids = sessions.first?.taskIds ?? []
-        if ids.contains(taskId) { ids.removeAll { $0 == taskId } } else { ids.append(taskId) }
+        if ids.contains(taskId) {
+            ids.removeAll { $0 == taskId }
+        } else {
+            ids = RegularWork.isId(taskId) ? [taskId] : ids.filter { !RegularWork.isId($0) } + [taskId]
+        }
         assign(sessions, to: ids, planner: planner, taskListVM: taskListVM)
     }
 
     /// ここまでの記録はそのままにして、続きから別のタスクに入れる
-    static func switchFromNow(_ key: String, to taskId: String, taskListVM: TaskListViewModel) {
-        let oldRule = AppTracker.shared.rule(for: key)
-        AppTracker.shared.setRule([taskId], for: key)
+    static func switchFromNow(_ session: AppSession, to taskId: String, taskListVM: TaskListViewModel) {
+        let key = session.key
+        let restore = follow([taskId], for: session)
         AppTracker.shared.split(key)
         taskListVM.registerUndo {
-            AppTracker.shared.setRule(oldRule, for: key)
+            restore()
             AppTracker.shared.split(key)
         }
         CommandHub.shared.toasts.send(String(localized: "toast.trackSwitched"))
@@ -133,7 +155,8 @@ struct SessionPopover: View {
     @ObservedObject var taskListVM: TaskListViewModel
     let onClose: () -> Void
     @State private var isFromNow = false
-    @State private var newName: String?  // 新しいタスクの名前を付けている途中
+    @State private var newName: String?  // 新しい入れ先の名前を付けている途中
+    @State private var isNamingWork = false  // 付けているのは、いつもの作業の名前
     @FocusState private var isNaming: Bool
 
     var body: some View {
@@ -146,7 +169,11 @@ struct SessionPopover: View {
                 }
                 TaskPicker(
                     tasks: taskListVM.tasksInHierarchyOrder(), currentId: taskListVM.currentTask?.id,
-                    selected: isFromNow ? [] : first.taskIds
+                    selected: isFromNow ? [] : first.taskIds, works: RegularWork.active,
+                    onAddWork: {
+                        isNamingWork = true
+                        newName = first.title == nil ? first.appName : ""
+                    }
                 ) { pick($0, first: first) }
                 if !first.taskIds.isEmpty {
                     Toggle(String(localized: "track.fromNow"), isOn: $isFromNow)
@@ -155,7 +182,7 @@ struct SessionPopover: View {
                 if let name = newName {
                     HStack {
                         TextField(
-                            String(localized: "track.newTaskTitle"),
+                            isNamingWork ? String(localized: "regular.name") : String(localized: "track.newTaskTitle"),
                             text: Binding(get: { newName ?? "" }, set: { newName = $0 }))
                             .textFieldStyle(.roundedBorder)
                             .focused($isNaming)
@@ -168,7 +195,10 @@ struct SessionPopover: View {
                 } else {
                     HStack {
                         if first.taskIds.isEmpty {
-                            Button(String(localized: "track.newTask")) { newName = first.title ?? "" }
+                            Button(String(localized: "track.newTask")) {
+                                isNamingWork = false
+                                newName = first.title ?? ""
+                            }
                         } else {
                             Button(String(localized: "track.clear")) {
                                 AppSessionActions.assign(sessions, to: [], planner: planner, taskListVM: taskListVM)
@@ -198,20 +228,25 @@ struct SessionPopover: View {
 
     private func create() {
         let name = (newName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
+        guard !name.isEmpty, let first = sessions.first else { return }
+        if isNamingWork {
+            newName = nil
+            pick(RegularWork.add(name), first: first)
+            return
+        }
         onClose()
         AppSessionActions.createTask(named: name, for: sessions, planner: planner, taskListVM: taskListVM)
     }
 
-    /// 初めて選んだら閉じる。もう入っているときは、複数選べるよう開いたままにする
+    /// 初めて選んだら閉じる。もうタスクに入っているときは、複数選べるよう開いたままにする
     private func pick(_ taskId: String, first: AppSession) {
         if isFromNow {
-            AppSessionActions.switchFromNow(first.key, to: taskId, taskListVM: taskListVM)
+            AppSessionActions.switchFromNow(first, to: taskId, taskListVM: taskListVM)
             onClose()
             return
         }
         AppSessionActions.toggle(sessions, taskId: taskId, planner: planner, taskListVM: taskListVM)
-        if first.taskIds.isEmpty { onClose() }
+        if RegularWork.isId(taskId) || !first.taskIds.contains(where: { !RegularWork.isId($0) }) { onClose() }
     }
 }
 
@@ -332,13 +367,14 @@ struct TitleAccessNotice: View {
     }
 }
 
-/// 設定画面の「作業の自動記録」。アプリとタスクの対応と、記録しないアプリもここで直せる
+/// 設定画面の「作業の自動記録」。いつもの作業と、記録しないアプリもここで直せる
 struct AppTrackingSettings: View {
-    @ObservedObject var taskListVM: TaskListViewModel
+    let planner: DayPlanner
     @AppStorage(AppTracker.enabledKey) private var isEnabled = false
     @AppStorage(AppTracker.idleMinutesKey) private var idleMinutes = AppTracker.defaultIdleMinutes
     @State private var excluded = AppTracker.excluded
-    @State private var rules = AppTracker.rules
+    @State private var works = RegularWork.active
+    @State private var newWork = ""
     @State private var titled = WindowTitles.apps
 
     var body: some View {
@@ -376,25 +412,27 @@ struct AppTrackingSettings: View {
                 note(String(localized: "settings.track.titled.help"))
             }
 
-            Section(String(localized: "settings.track.rules")) {
-                let rows = ruleRows
-                if rows.isEmpty { note(String(localized: "settings.track.rules.empty")) }
-                ForEach(rows, id: \.key) { row in
+            Section(String(localized: "regular.title")) {
+                ForEach(works) { work in
                     HStack {
-                        let (appId, match) = AppTracker.parts(of: row.key)
-                        if let match {
-                            appLabel(appId, name: "")
-                            RuleMatchField(match: match) { rename(row.key, to: $0) }
-                        } else {
-                            appLabel(appId)
-                            Spacer()
+                        RegularWorkNameField(name: work.name) { RegularWork.rename(work.id, to: $0); changed() }
+                        appsMenu(for: work).frame(maxWidth: 190)
+                        removeButton {
+                            RegularWork.remove(work.id)
+                            changed(apps: work.apps)
                         }
-                        RuleTaskButton(taskIds: row.taskIds, taskListVM: taskListVM) { toggle($0, in: row) }
-                        .frame(maxWidth: 170)
-                        removeButton { setRule([], for: row.key) }
                     }
                 }
-                if !rows.isEmpty { note(String(localized: "settings.track.rules.help")) }
+                HStack {
+                    TextField("", text: $newWork, prompt: Text(String(localized: "regular.placeholder")))
+                        .labelsHidden()
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(addWork)
+                        .accessibilityLabel(String(localized: "regular.name"))
+                    Button(String(localized: "regular.add"), action: addWork)
+                        .disabled(newWork.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                note(String(localized: "regular.help"))
             }
 
             Section(String(localized: "settings.track.excluded")) {
@@ -426,25 +464,39 @@ struct AppTrackingSettings: View {
         .fixedSize()
     }
 
-    /// 終わったタスクだけの対応は、もう働かないので出さない
-    private var ruleRows: [(key: String, taskIds: [String])] {
-        let live = Set(taskListVM.taskList.tasks.filter { !$0.isCompleted }.map(\.id))
-        return rules.map { (key: $0.key, taskIds: $0.value.filter(live.contains)) }
-            .filter { !$0.taskIds.isEmpty }
-            .sorted { sortName($0.key) < sortName($1.key) }
+    private func addWork() {
+        let name = newWork.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        RegularWork.add(name)
+        newWork = ""
+        changed()
     }
 
-    private func sortName(_ key: String) -> String {
-        let (appId, match) = AppTracker.parts(of: key)
-        return AppIcons.name(for: appId) + "\n" + (match ?? "")
+    /// 起動中のアプリと、もう選んであるアプリから選ぶ
+    private func appsMenu(for work: RegularWork) -> some View {
+        let running = runningApps.map { (id: $0.id, name: $0.name) }
+        let others = work.apps.filter { id in !running.contains { $0.id == id } }.map { (id: $0, name: AppIcons.name(for: $0)) }
+        return Menu {
+            ForEach((running + others).sorted { $0.name < $1.name }, id: \.id) { app in
+                Toggle(app.name, isOn: Binding(
+                    get: { work.apps.contains(app.id) },
+                    set: {
+                        RegularWork.setApp(app.id, to: $0 ? work.id : nil)
+                        changed(apps: [app.id])
+                    }))
+            }
+        } label: {
+            Text(work.apps.isEmpty
+                ? String(localized: "regular.chooseApps") : work.apps.map { AppIcons.name(for: $0) }.joined(separator: ", "))
+                .lineLimit(1)
+        }
     }
 
-    /// 決まりの言葉を変える。短くすれば、ほかの窓にも当てはまるようになる
-    private func rename(_ key: String, to match: String) {
-        let appId = AppTracker.parts(of: key).appId
-        let ids = AppTracker.shared.rule(for: key)
-        AppTracker.shared.setRule([], for: key)
-        setRule(ids, for: AppSession.key(appId: appId, title: match))
+    /// これからの分だけに効かせる（済んだ記録は、計画パネルや一覧で直す）
+    private func changed(apps: [String] = []) {
+        for app in apps { AppTracker.shared.splitAll(of: app) }
+        planner.refreshNames()
+        reload()
     }
 
     private var runningApps: [AppTracker.App] {
@@ -456,22 +508,9 @@ struct AppTrackingSettings: View {
         .sorted { $0.name < $1.name }
     }
 
-    private func toggle(_ taskId: String, in row: (key: String, taskIds: [String])) {
-        var ids = row.taskIds
-        if ids.contains(taskId) { ids.removeAll { $0 == taskId } } else { ids.append(taskId) }
-        setRule(ids, for: row.key)
-    }
-
-    /// これからの分だけに効かせる（済んだ記録は計画パネルや一覧で直す）
-    private func setRule(_ ids: [String], for key: String) {
-        AppTracker.shared.setRule(ids, for: key)
-        AppTracker.shared.splitAll(of: AppTracker.parts(of: key).appId)
-        reload()
-    }
-
     private func reload() {
         if AppTracker.excluded != excluded { excluded = AppTracker.excluded }
-        if AppTracker.rules != rules { rules = AppTracker.rules }
+        if RegularWork.active != works { works = RegularWork.active }
         if WindowTitles.apps != titled { titled = WindowTitles.apps }
     }
 
@@ -495,17 +534,17 @@ struct AppTrackingSettings: View {
     }
 }
 
-/// タイトルに含む言葉の入力欄。Return か、ほかへ移ったときに決まる
-private struct RuleMatchField: View {
-    let match: String
+/// いつもの作業の名前。Return か、ほかへ移ったときに決まる
+private struct RegularWorkNameField: View {
+    let name: String
     let onCommit: (String) -> Void
     @State private var text: String
     @FocusState private var isFocused: Bool
 
-    init(match: String, onCommit: @escaping (String) -> Void) {
-        self.match = match
+    init(name: String, onCommit: @escaping (String) -> Void) {
+        self.name = name
         self.onCommit = onCommit
-        _text = State(initialValue: match)
+        _text = State(initialValue: name)
     }
 
     var body: some View {
@@ -515,33 +554,12 @@ private struct RuleMatchField: View {
             .focused($isFocused)
             .onSubmit(commit)
             .onChange(of: isFocused) { _, focused in if !focused { commit() } }
-            .help(String(localized: "settings.track.match"))
-            .accessibilityLabel(String(localized: "settings.track.match"))
+            .accessibilityLabel(String(localized: "regular.name"))
     }
 
     private func commit() {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { text = match; return }
-        if trimmed != match { onCommit(trimmed) }
-    }
-}
-
-private struct RuleTaskButton: View {
-    let taskIds: [String]
-    let taskListVM: TaskListViewModel
-    let onPick: (String) -> Void
-    @State private var isOpen = false
-
-    var body: some View {
-        Button { isOpen = true } label: {
-            Text(AppSessionText.titles(taskIds, tasks: taskListVM.taskList.tasks)).lineLimit(1)
-        }
-        .popover(isPresented: $isOpen) {
-            TaskPicker(
-                tasks: taskListVM.tasksInHierarchyOrder(), currentId: taskListVM.currentTask?.id, selected: taskIds,
-                onPick: onPick)
-                .padding(12)
-                .frame(width: 280)
-        }
+        guard !trimmed.isEmpty else { text = name; return }
+        if trimmed != name { onCommit(trimmed) }
     }
 }

@@ -173,7 +173,7 @@ public final class DayPlanner: ObservableObject {
             let used = (day.sessions ?? []).reduce(into: day.workedTaskIds) { $0.formUnion($1.taskIds) }
             let finished = (day.finished ?? []).subtracting(live).union(used.subtracting(live).intersection(wasDone))
             let sessions = (day.sessions ?? []).map { session -> AppSession in
-                let gone = session.taskIds.filter { !live.contains($0) && !finished.contains($0) }
+                let gone = session.taskIds.filter { !live.contains($0) && !finished.contains($0) && !RegularWork.isId($0) }
                 let back = (session.released ?? []).filter(live.contains)
                 guard !gone.isEmpty || !back.isEmpty else { return session }
                 var new = session
@@ -339,7 +339,7 @@ public final class DayPlanner: ObservableObject {
             for taskId in Set(totals.keys).union((day.delivered ?? [:]).keys) {
                 let delta = (totals[taskId] ?? 0) - (day.delivered?[taskId] ?? 0)
                 // 消えたタスクの分は、取り消しで戻ったときに二重に足さないよう、渡した記録ごとそのままにする
-                guard liveTaskIds?.contains(taskId) ?? true, delta != 0, force || abs(delta) >= 60 else { continue }
+                guard !RegularWork.isId(taskId), liveTaskIds?.contains(taskId) ?? true, delta != 0, force || abs(delta) >= 60 else { continue }
                 deltas[taskId, default: 0] += delta
                 edit(day: day.day) {
                     $0.delivered = $0.delivered ?? [:]
@@ -351,6 +351,9 @@ public final class DayPlanner: ObservableObject {
     }
 
     func saveNow() { save() }
+
+    /// いつもの作業の名前が変わったとき、出ている画面を描き直す
+    func refreshNames() { objectWillChange.send() }
 
     /// 今日でも過去の日でも、同じように書き換える（保存は呼ぶ側で）
     private func edit(day: String, _ change: (inout DayPlan) -> Void) {

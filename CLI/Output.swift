@@ -70,7 +70,10 @@ enum Output {
         for task in result["tasks"] as? [JSON] ?? [] {
             lines.append("  \(duration(task["seconds"]))  \(clean(task["title"] as? String ?? ""))")
         }
-        if let seconds = result["unsortedSeconds"] as? Int, seconds > 0 { lines.append("  \(duration(seconds))  (not in a task)") }
+        for work in result["regularWork"] as? [JSON] ?? [] {
+            lines.append("  \(duration(work["seconds"]))  \(clean(work["name"] as? String ?? ""))  (regular work)")
+        }
+        if let seconds = result["unsortedSeconds"] as? Int, seconds > 0 { lines.append("  \(duration(seconds))  (unsorted)") }
         return lines.joined(separator: "\n")
     }
 

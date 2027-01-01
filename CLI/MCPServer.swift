@@ -213,7 +213,7 @@ enum MCPServer {
             description: "Add 5 minutes to the work session. During the break right after one, go back to that session."),
         Tool(
             name: "get_report", method: "report", title: "Get Time Report",
-            description: "Time worked per task, in total and per day. About 30 days are kept. Tasks done side by side each count in full.",
+            description: "Time worked per task and per kind of regular work (such as email), in total and per day. About 30 days are kept. Tasks done side by side each count in full.",
             properties: ["from": text("First day, YYYY-MM-DD. Default: the same as to."), "to": text("Last day, YYYY-MM-DD. Default: today.")],
             isReadOnly: true),
     ]

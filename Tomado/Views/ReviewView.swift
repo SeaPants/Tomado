@@ -34,6 +34,7 @@ struct ReviewItem: Identifiable {
     var sessions: [AppSession] = []  // タスクに入れていない作業だけ
 
     var isUnsorted: Bool { !sessions.isEmpty }
+    var isRegular: Bool { RegularWork.isId(id) }
 
     static func items(in plans: [DayPlan], tasks: [TodoTask]) -> [ReviewItem] {
         var seconds: [String: Int] = [:]
@@ -51,6 +52,7 @@ struct ReviewItem: Identifiable {
             titles[id] = String(localized: "review.removed \(title)")
         }
         for task in tasks { titles[task.id] = task.title }
+        for work in RegularWork.all { titles[work.id] = work.name }
         let sorted = seconds.filter { $0.value >= 60 }.map { id, value in
             ReviewItem(id: id, title: titles[id] ?? String(localized: "review.deletedTask"), seconds: value)
         }
@@ -221,7 +223,7 @@ struct ReviewView: View {
                 if let first = item.sessions.first {
                     AppIconView(appId: first.appId)
                 } else {
-                    Image(systemName: "checklist").foregroundColor(Self.taskColor)
+                    Image(systemName: item.isRegular ? RegularWork.symbol : "checklist").foregroundColor(Self.taskColor)
                 }
             }
             .frame(width: 18, height: 18)
