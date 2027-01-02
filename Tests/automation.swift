@@ -65,6 +65,8 @@ import Foundation
     let cleared = ok("task.get", ["id": id("Paper v2")])["task"] as! [String: Any]
     check(cleared["due"] == nil && cleared["nextStep"] == nil && cleared["title"] as? String == "Paper v2", "automation: clear fields by short ID", cleared)
 
+    moveTests(list, timer, ok: ok, code: code, id: id)
+
     // 完了。別のタスクで作業中なら、選択は動かさない
     _ = ok("timer.start", ["id": id("Mail")])
     check(timer.isRunning && timer.currentTask?.title == "Mail", "automation: start a task")
@@ -95,6 +97,13 @@ import Foundation
     check(plan.map { $0["start"] as! String } == ["21:00", "23:00"], "automation: moved", plan)
     list.undo(); list.undo(); check(planner.plan.blocks.isEmpty, "automation: one undo per plan change", planner.plan.blocks)
 
+    let removable = ok("plan.add", ["items": [["id": call, "start": "22:00"], ["id": call, "start": "23:00"]]])["blocks"] as! [[String: Any]]
+    check(code("plan.remove", ["blockIds": [removable[0]["id"]!, "nope"]]) == "not_found" && planner.plan.blocks.count == 2, "automation: plan removal is all or nothing")
+    _ = ok("plan.remove", ["blockIds": removable.map { $0["id"]! }])
+    check(planner.plan.blocks.isEmpty && list.taskList.tasks.contains { $0.id == call }, "automation: removed from the plan, task kept")
+    list.undo(); check(planner.plan.blocks.count == 2, "automation: one undo for the removal", planner.plan.blocks)
+    list.undo(); check(planner.plan.blocks.isEmpty, "automation: plan empty again")
+
     // 集計。窓のタイトルは、許したときだけ
     let now = Date()
     let start = max(Calendar.current.startOfDay(for: now), now.addingTimeInterval(-600))
@@ -116,6 +125,79 @@ import Foundation
     check(String(decoding: commands.handle(Data("junk".utf8)), as: UTF8.self).contains("invalid_request"), "automation: junk request")
 
     commandLineTests(commands, list)
+}
+
+/// 並べ替えと親の付け替え。終わったら、始める前の並びに戻す
+@MainActor private func moveTests(
+    _ list: TaskListViewModel, _ timer: PomodoroTimer, ok: (String, [String: Any]) -> [String: Any],
+    code: (String, [String: Any]) -> String, id: (String) -> String
+) {
+    let before = list.taskList.tasks
+    func tree() -> String {
+        list.tasksInHierarchyOrder().map { String(repeating: ">", count: $0.indentLevel) + $0.titleWithoutDue }.joined(separator: " ")
+    }
+    func move(_ titles: [String], _ place: [String: Any]) -> [String: Any] { ["moves": [place.merging(["ids": titles.map(id)]) { $1 }]] }
+    func moved(_ titles: [String], _ place: [String: Any], _ expected: String) {
+        _ = ok("task.move", move(titles, place))
+        check(tree() == expected, "automation: move \(titles) \(place.keys.sorted())", tree())
+    }
+    let start = "Paper v2 >Draft >Figures Mail Call"
+    check(tree() == start, "automation: before moving", tree())
+    moved(["Call"], ["before": id("Paper v2")], "Call Paper v2 >Draft >Figures Mail")
+    moved(["Call"], ["after": id("Paper v2")], "Paper v2 >Draft >Figures Call Mail")
+    moved(["Call"], ["after": id("Mail")], start)
+    moved(["Draft"], ["after": id("Figures")], "Paper v2 >Figures >Draft Mail Call")
+    moved(["Draft"], ["parent": id("Paper v2"), "position": "first"], start)
+    moved(["Mail"], ["before": id("Figures")], "Paper v2 >Draft >Mail >Figures Call")
+    moved(["Mail"], ["parent": "", "position": "first"], "Mail Paper v2 >Draft >Figures Call")
+    moved(["Paper v2"], ["parent": id("Call")], "Mail Call >Paper v2 >>Draft >>Figures")
+    moved(["Paper v2"], ["parent": NSNull()], "Mail Call Paper v2 >Draft >Figures")
+    moved(["Paper v2", "Mail", "Call"], ["parent": ""], start)
+    moved(["Call", "Mail"], ["parent": id("Draft")], "Paper v2 >Draft >>Call >>Mail >Figures")
+    list.undo(); check(tree() == start, "automation: one undo for a move", tree())
+    _ = ok("task.move", ["moves": [["ids": [id("Mail")], "parent": id("Call")], ["ids": [id("Draft")], "before": id("Mail")]]])
+    check(tree() == "Paper v2 >Figures Call >Draft >Mail", "automation: later moves see earlier ones", tree())
+    list.undo(); check(tree() == start, "automation: one undo for several moves", tree())
+
+    check(code("task.move", move(["Paper v2"], ["parent": id("Draft")])) == "conflict", "automation: not under its own subtask")
+    check(code("task.move", ["moves": [["ids": [id("Call")], "parent": id("Mail")], ["ids": [id("Mail")], "parent": id("Call")]]]) == "conflict"
+        && tree() == start, "automation: moves are all or nothing", tree())
+    for (name, params) in [
+        ("no place", move(["Mail"], [:])), ("two places", move(["Mail"], ["parent": "", "before": id("Call")])),
+        ("next to itself", move(["Mail"], ["after": id("Mail")])), ("bad position", move(["Mail"], ["parent": "", "position": "top"])),
+        ("position alone", move(["Mail"], ["before": id("Call"), "position": "first"])), ("same task twice", move(["Mail", "Mail"], ["parent": ""])),
+    ] { check(code("task.move", params) == "invalid_argument", "automation: move refuses \(name)", code("task.move", params)) }
+
+    // 自動で並べているとき。サブタスクだけなら続け、一番上の順番を決めたら手動に戻す
+    UserDefaults.standard.set("descending", forKey: "sortState")
+    _ = ok("task.move", move(["Draft"], ["after": id("Figures")]))
+    check(UserDefaults.standard.string(forKey: "sortState") == "descending", "automation: moving subtasks keeps sorting")
+    moved(["Call"], ["before": id("Paper v2")], "Call Paper v2 >Figures >Draft Mail")
+    check(UserDefaults.standard.string(forKey: "sortState") == "unsorted", "automation: ordering by hand ends sorting")
+    UserDefaults.standard.removeObject(forKey: "sortState")
+    list.undo(); list.undo()
+
+    // 計っている間に並べ替えても、記録先は変わらない
+    let selected = list.currentTaskId
+    list.currentTaskId = nil; list.closeUndoGroup()
+    _ = ok("timer.start", [:])
+    let working = timer.currentTask?.id
+    _ = ok("task.move", move(["Call"], ["parent": "", "position": "first"]))
+    check(working != nil && timer.currentTask?.id == working && list.currentTask?.id == working, "automation: reordering keeps the timer on its task")
+    list.undo(); timer.resetCycle(); list.currentTaskId = selected
+
+    // 完了したタスク
+    _ = ok("task.complete", ["ids": [id("Mail")]])
+    check(code("task.move", move(["Call"], ["parent": id("Mail")])) == "conflict" && code("task.move", move(["Mail"], ["parent": ""])) == "conflict", "automation: done tasks do not move")
+    list.undo()
+
+    let copy = (ok("task.duplicate", ["ids": [id("Paper v2")]])["tasks"] as? [[String: Any]])?.first
+    check(tree() == "Paper v2 >Draft >Figures Paper v2 >Draft >Figures Mail Call" && copy?["isDone"] as? Bool == false, "automation: duplicate", tree())
+    list.undo()
+
+    let phase = timer.currentPhase
+    _ = ok("timer.skip", [:]); check(timer.currentPhase != phase && !timer.isRunning, "automation: skip"); timer.resetCycle()
+    check(list.taskList.tasks.map(\.id) == before.map(\.id), "automation: back to the order before", tree())
 }
 
 @MainActor private func commandLineTests(_ commands: AutomationCommands, _ list: TaskListViewModel) {
@@ -151,6 +233,18 @@ import Foundation
     let add = run(["add", "From", "the shell", "--due", "2031-05-06", "--priority=high", "--json"])
     check(add.status == 0 && object(add.out)["added"] as? Int == 1 && list.taskList.tasks.contains { $0.titleWithoutDue == "From the shell" && $0.priority == .high }, "cli: add", add)
     check(run(["list"]).out.contains("From the shell  due 2031-05-06"), "cli: list", run(["list"]).out)
+    _ = run(["add", "Second"])
+    let shell = list.taskList.tasks.first { $0.titleWithoutDue == "From the shell" }!.id, second = list.taskList.tasks.first { $0.title == "Second" }!.id
+    check(run(["move", second, "--parent", shell]).status == 0 && list.taskList.tasks.first { $0.id == second }?.parentId == shell, "cli: move under a parent")
+    check(run(["move", second, "--parent", "none", "--first"]).status == 0 && list.tasksInHierarchyOrder().first?.id == second, "cli: move to the top")
+    check(run(["move", second]).status == 2 && run(["move", second, "--before", shell, "--first"]).status == 2, "cli: move needs one place")
+    _ = run(["note", second, "one"]); let noted = run(["note", second, "two"])
+    check(list.taskList.tasks.first { $0.id == second }?.notes == "one\ntwo" && noted.out.contains("two"), "cli: note adds a line", noted)
+    check(run(["duplicate", second]).status == 0 && list.taskList.tasks.filter { $0.title == "Second" }.count == 2, "cli: duplicate")
+    let block = (object(run(["plan", "add", second, "--at", "22:00", "--json"]).out)["blocks"] as? [[String: Any]])?.first?["id"] as? String ?? ""
+    let removal = run(["plan", "remove", block])
+    check(!block.isEmpty && removal.status == 0 && removal.out.contains("22:00") && !run(["plan"]).out.contains(block.prefix(8)), "cli: plan remove", removal)
+    check(run(["skip"]).out.hasPrefix("Break"), "cli: skip")
     let many = (0..<300).map { ["title": "Bulk \($0) " + String(repeating: "あ", count: 200)] }
     let json = String(decoding: try! JSONSerialization.data(withJSONObject: many), as: UTF8.self)
     let started = Date(); let bulk = run(["import", "-", "--json"], input: json)
@@ -177,7 +271,7 @@ import Foundation
     let results = old.map { $0["result"] as? [String: Any] ?? [:] }
     check(old.count == 5 && results[0]["protocolVersion"] as? String == "2025-06-18", "mcp: initialize, no reply to notifications", old.count)
     let tools = results.count > 1 ? results[1]["tools"] as? [[String: Any]] ?? [] : []
-    check(tools.count == 14 && tools.allSatisfy { ($0["inputSchema"] as? [String: Any])?["type"] as? String == "object" }, "mcp: tools", tools.count)
+    check(tools.count == 18 && tools.allSatisfy { ($0["inputSchema"] as? [String: Any])?["type"] as? String == "object" }, "mcp: tools", tools.count)
     check(list.taskList.tasks.contains { $0.title == "From MCP" } && results[2]["isError"] as? Bool == false, "mcp: add", results[2])
     check(results[3]["isError"] as? Bool == true, "mcp: failures are tool results", results[3])
     check((old[4]["error"] as? [String: Any])?["code"] as? Int == -32601, "mcp: unknown method")

@@ -49,14 +49,18 @@ struct AutomationCommands {
         case "task.get": return try getTask(arguments)
         case "task.add": return try edit { try addTasks(arguments) }
         case "task.edit": return try edit { try editTasks(arguments) }
+        case "task.move": return try edit { try moveTasks(arguments) }
+        case "task.duplicate": return try edit { try duplicateTasks(arguments) }
         case "task.complete": return try edit { try completeTasks(arguments) }
         case "task.reopen": return try edit { try reopenTasks(arguments) }
         case "task.select": return try selectTask(arguments)
         case "plan.get": return try getPlan(arguments)
         case "plan.add": return try edit { try addToPlan(arguments) }
         case "plan.move": return try edit { try movePlanBlock(arguments) }
+        case "plan.remove": return try edit { try removeFromPlan(arguments) }
         case "timer.start": return try startTimer(arguments)
         case "timer.pause": try arguments.allow(); timer.pause(); return status()
+        case "timer.skip": return try skipPhase(arguments)
         case "timer.extend": return try extendTimer(arguments)
         case "report": return try report(arguments)
         default: throw AutomationError(code: "unknown_method", message: "Unknown method: \(method)")
@@ -280,6 +284,112 @@ struct AutomationCommands {
         return (["tasks": try changes.map { json(try find($0.0.id)) }], taskList.taskList.tasks != before)
     }
 
+    private enum Place {
+        case before(String), after(String), first(String?), last(String?)
+    }
+
+    /// 並べ替えと、親の付け替え。サブタスクは一緒に動く
+    private func moveTasks(_ arguments: Arguments) throws -> (JSON, Bool) {
+        try arguments.allow("moves")
+        let tasks = taskList.taskList.tasks
+        // 完了した親の下にある未完了のタスクは、画面では一番上の階層に出る。ここでもそう扱う
+        let open = Set(tasks.filter { !$0.isCompleted }.map(\.id))
+        var parents: [String: String] = [:]
+        for task in tasks { parents[task.id] = task.parentId.flatMap { open.contains($0) ? $0 : nil } }
+
+        func findOpen(_ id: String) throws -> TodoTask {
+            let task = try find(id)
+            guard !task.isCompleted else { throw AutomationError.conflict("“\(task.title)” is done. Reopen it first.") }
+            return task
+        }
+        // 前の移動が済んだものとして、先に全部確かめてから動かす
+        var leavesSort = false
+        let moves = try arguments.objects("moves").map { item -> ([String], Place) in
+            try item.allow("ids", "parent", "position", "before", "after")
+            let moved = try item.strings("ids").map(findOpen)
+            guard Set(moved.map(\.id)).count == moved.count else { throw AutomationError.invalid("ids has the same task twice.") }
+            let before = try item.string("before"), after = try item.string("after")
+            let parent = try item.string("parent", clearable: true), position = try item.string("position")
+            guard [before, after, parent].compactMap({ $0 }).count == 1 else {
+                throw AutomationError.invalid("Give exactly one of parent, before, or after for each move.")
+            }
+            guard position == nil || parent != nil && ["first", "last"].contains(position) else {
+                throw AutomationError.invalid("position must be first or last, together with parent.")
+            }
+            let place: Place, newParent: String?
+            if let anchor = try (before ?? after).map(findOpen) {
+                guard !moved.contains(where: { $0.id == anchor.id }) else {
+                    throw AutomationError.invalid("A task cannot be placed next to itself.")
+                }
+                place = before != nil ? .before(anchor.id) : .after(anchor.id)
+                newParent = parents[anchor.id]
+            } else {
+                newParent = try parent.flatMap { $0.isEmpty ? nil : try findOpen($0).id }
+                place = position == "first" ? .first(newParent) : .last(newParent)
+            }
+            for task in moved {
+                var ancestor = newParent
+                var visited: Set<String> = []
+                while let id = ancestor, visited.insert(id).inserted {
+                    guard id != task.id else { throw AutomationError.conflict("“\(task.title)” cannot go under itself.") }
+                    ancestor = parents[id]
+                }
+                parents[task.id] = newParent
+            }
+            if newParent == nil, parent == nil || position != nil { leavesSort = true }
+            return (moved.map(\.id), place)
+        }
+
+        // 一覧の先頭を対象に計っているとき、並べ替えただけで記録先が変わらないようにする
+        if timer.isPhaseStarted, taskList.currentTaskId == nil, let current = taskList.currentTask {
+            taskList.selectTask(id: current.id)
+        }
+        let old = taskList.taskList.tasks
+        for (ids, place) in moves { move(ids, to: place) }
+        let changed = taskList.taskList.tasks != old
+        // 画面で動かしたときと同じ。一番上の階層に自分で順番を付けたら、自動の並べ替えをやめる
+        if changed, leavesSort {
+            UserDefaults.standard.set(FocusedMainView.SortState.unsorted.rawValue, forKey: "sortState")
+        }
+        syncTimerTask()
+        return (["tasks": try moves.flatMap(\.0).map { json(try find($0)) }], changed)
+    }
+
+    private func move(_ ids: [String], to place: Place) {
+        let tasks = taskList.taskList.tasks
+        let open = Set(tasks.filter { !$0.isCompleted }.map(\.id))
+        func siblings(under parent: String?) -> [String] {
+            tasks.filter { task in
+                open.contains(task.id) && !ids.contains(task.id) && task.parentId.flatMap { open.contains($0) ? $0 : nil } == parent
+            }.map(\.id)
+        }
+        func parent(of id: String) -> String? {
+            tasks.first { $0.id == id }?.parentId.flatMap { open.contains($0) ? $0 : nil }
+        }
+        let newParent: String?, next: String?
+        switch place {
+        case .before(let anchor): (newParent, next) = (parent(of: anchor), anchor)
+        case .after(let anchor):
+            newParent = parent(of: anchor)
+            next = siblings(under: newParent).drop { $0 != anchor }.dropFirst().first
+        case .first(let parent): (newParent, next) = (parent, siblings(under: parent).first)
+        case .last(let parent): (newParent, next) = (parent, nil)
+        }
+        for id in ids {
+            if next == nil, let newParent {
+                taskList.makeSubtask(taskId: id, parentId: newParent)
+            } else {
+                taskList.moveTask(id, before: next, newParentId: newParent)
+            }
+        }
+    }
+
+    private func duplicateTasks(_ arguments: Arguments) throws -> (JSON, Bool) {
+        try arguments.allow("ids")
+        let copies = try arguments.strings("ids").map(find).compactMap { taskList.duplicateTask(id: $0.id) }
+        return (["tasks": try copies.map { json(try find($0)) }], !copies.isEmpty)
+    }
+
     private func completeTasks(_ arguments: Arguments) throws -> (JSON, Bool) {
         try arguments.allow("ids", "includeSubtasks")
         let tasks = try arguments.strings("ids").map(find)
@@ -342,6 +452,15 @@ struct AutomationCommands {
         return status()
     }
 
+    private func skipPhase(_ arguments: Arguments) throws -> JSON {
+        try arguments.allow()
+        guard !timer.isTimetableActive else {
+            throw AutomationError.conflict("The timetable is running, so the timer cannot skip ahead.")
+        }
+        timer.skip()
+        return status()
+    }
+
     private func extendTimer(_ arguments: Arguments) throws -> JSON {
         try arguments.allow()
         guard timer.canExtend else {
@@ -400,11 +519,7 @@ struct AutomationCommands {
 
     private func movePlanBlock(_ arguments: Arguments) throws -> (JSON, Bool) {
         try arguments.allow("blockId", "start", "minutes")
-        let id = try arguments.required("blockId")
-        let matches = planner.plan.blocks.filter { $0.id == id || id.count >= Self.shortestId && $0.id.lowercased().hasPrefix(id.lowercased()) }
-        guard matches.count == 1, let block = matches.first else {
-            throw AutomationError.notFound("No block \(id) in today’s plan.")
-        }
+        let block = try findBlock(try arguments.required("blockId"))
         let slot = try arguments.string("start").map(Self.slot) ?? block.startSlot
         let length = try arguments.int("minutes").map(Self.length) ?? block.length
         guard planner.rearrange(blockId: block.id, to: slot, length: length) else {
@@ -412,6 +527,26 @@ struct AutomationCommands {
         }
         let moved = planner.plan.blocks.first { $0.id == block.id } ?? block
         return (["block": json(moved)], moved != block)
+    }
+
+    /// 計画から外す。タスクは残る
+    private func removeFromPlan(_ arguments: Arguments) throws -> (JSON, Bool) {
+        try arguments.allow("blockIds")
+        let blocks = try arguments.strings("blockIds").map(findBlock)
+        // やり終えたブロックは今日の記録
+        if let done = blocks.first(where: { $0.isDone == true }) {
+            throw AutomationError.conflict("The block for “\(done.title ?? "")” is done and stays as a record. Nothing was removed.")
+        }
+        try planner.arrange { for block in blocks { planner.remove(blockId: block.id) } }
+        return (["blocks": blocks.map(json)], !blocks.isEmpty)
+    }
+
+    private func findBlock(_ id: String) throws -> TimeBlock {
+        let matches = planner.plan.blocks.filter { $0.id == id || id.count >= Self.shortestId && $0.id.lowercased().hasPrefix(id.lowercased()) }
+        guard matches.count == 1, let block = matches.first else {
+            throw AutomationError.notFound("No block \(id) in today’s plan.")
+        }
+        return block
     }
 
     // MARK: - Report

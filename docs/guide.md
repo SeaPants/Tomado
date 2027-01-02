@@ -134,6 +134,8 @@ The Homebrew version adds the `tomado` command for you. Otherwise, use its full 
 tomado list --json                        # open tasks
 tomado add "Write the report" --due 1/15
 tomado import tasks.json --dry-run        # see what would be added, then run without --dry-run
+tomado move ID --before OTHER              # or --after OTHER, --parent OTHER, --parent none
+tomado note ID "Ask about the figures"     # add to the notes
 tomado plan add ID --at 14:00 --for 45
 tomado start ID
 tomado report --days 7 --json             # time worked per task

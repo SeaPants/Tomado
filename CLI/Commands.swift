@@ -21,17 +21,23 @@ enum Commands {
               [--next TEXT] [--parent ID] [--key KEY]
           edit ID [--title TEXT] [--priority P] [--due DATE|none] [--note TEXT]
                [--append-note TEXT] [--next TEXT]
+          note ID TEXT                 Add a line to the notes
+          move ID... --before ID | --after ID | --parent ID|none [--first]
+                                       Reorder, or change the parent
+          duplicate ID...              Copy with subtasks
           next ID TEXT                 Write down what to do first next time
           done ID... [--with-subtasks]
           reopen ID...
           import FILE|- [--parent ID] [--dry-run] [--allow-duplicates]
           plan add ID [--at HH:MM] [--for MINUTES]
           plan move BLOCK [--at HH:MM] [--for MINUTES]
+          plan remove BLOCK...         The task stays
 
         Timer
           select ID                    Make a task the current one
           start [ID]                   Start or resume
           pause
+          skip                         Go to the next break or work session
           extend                       Work 5 more minutes
 
         Connect
@@ -58,11 +64,15 @@ enum Commands {
         case "skill": try skill(rest)
         case "status": try simple("status", rest, "status", Output.status)
         case "pause": try simple("timer.pause", rest, "pause", Output.status)
+        case "skip": try simple("timer.skip", rest, "skip", Output.status)
         case "extend": try simple("timer.extend", rest, "extend", Output.status)
         case "list": try list(rest)
         case "show": try show(rest)
         case "add": try add(rest)
         case "edit": try edit(rest)
+        case "note": try note(rest)
+        case "move": try move(rest)
+        case "duplicate": try duplicate(rest)
         case "next": try next(rest)
         case "done": try done(rest)
         case "reopen": try reopen(rest)
@@ -148,6 +158,31 @@ enum Commands {
         try send("task.edit", ["edits": [change]], options, Output.tasks)
     }
 
+    private static func note(_ arguments: [String]) throws {
+        let options = try Options(arguments)
+        guard options.words.count >= 2 else { throw Failure.usage("Usage: tomado note ID TEXT") }
+        let change = ["id": options.words[0], "appendNotes": options.words.dropFirst().joined(separator: " ")]
+        try send("task.edit", ["edits": [change]], options) { Output.detail(($0["tasks"] as? [JSON])?.first ?? [:]) }
+    }
+
+    private static func move(_ arguments: [String]) throws {
+        let options = try Options(arguments, values: ["--before", "--after", "--parent"], flags: ["--first"])
+        var change = options.params(["--before": "before", "--after": "after", "--parent": "parent"])
+        guard !options.words.isEmpty, change.count == 1, !options.has("--first") || change["parent"] != nil else {
+            throw Failure.usage("Usage: tomado move ID... --before ID | --after ID | --parent ID|none [--first]")
+        }
+        if options["--parent"] == "none" { change["parent"] = "" }
+        if options.has("--first") { change["position"] = "first" }
+        change["ids"] = options.words
+        try send("task.move", ["moves": [change]], options, Output.tasks)
+    }
+
+    private static func duplicate(_ arguments: [String]) throws {
+        let options = try Options(arguments)
+        guard !options.words.isEmpty else { throw Failure.usage("Usage: tomado duplicate ID...") }
+        try send("task.duplicate", ["ids": options.words], options, Output.tasks)
+    }
+
     private static func next(_ arguments: [String]) throws {
         let options = try Options(arguments)
         guard options.words.count >= 2 else { throw Failure.usage("Usage: tomado next ID TEXT") }
@@ -199,6 +234,12 @@ enum Commands {
             guard !params.isEmpty else { throw Failure.usage("Say where to move it with --at, or how long with --for.") }
             params["blockId"] = options.words[0]
             try send("plan.move", params, options) { Output.blocks([$0["block"] as? JSON ?? [:]]) }
+        case "remove":
+            let options = try Options(Array(arguments.dropFirst()))
+            guard !options.words.isEmpty else { throw Failure.usage("Usage: tomado plan remove BLOCK...") }
+            try send("plan.remove", ["blockIds": options.words], options) {
+                "Removed from the plan:\n" + Output.blocks($0["blocks"] as? [JSON] ?? [])
+            }
         default:
             let options = try Options(arguments)
             try options.expect(0...1, "plan [DATE]")

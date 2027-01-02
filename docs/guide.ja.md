@@ -134,6 +134,8 @@ Homebrew で入れた場合は `tomado` コマンドがそのまま使えます�
 tomado list --json                        # 未完了のタスク
 tomado add "レポートを書く" --due 1/15
 tomado import tasks.json --dry-run        # 何が追加されるかを先に見る。よければ --dry-run を外して実行
+tomado move ID --before OTHER             # --after OTHER、--parent OTHER、--parent none も使える
+tomado note ID "図について聞く"           # メモに書き足す
 tomado plan add ID --at 14:00 --for 45
 tomado start ID
 tomado report --days 7 --json             # タスクごとの作業時間
