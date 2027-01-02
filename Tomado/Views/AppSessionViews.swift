@@ -142,6 +142,7 @@ struct SessionPopover: View {
     let planner: DayPlanner
     @ObservedObject var taskListVM: TaskListViewModel
     let onClose: () -> Void
+    @State private var query = ""
     @State private var newName: String?  // 新しい入れ先の名前を付けている途中
     @State private var isNamingWork = false  // 付けているのは、いつもの作業の名前
     @FocusState private var isNaming: Bool
@@ -156,11 +157,7 @@ struct SessionPopover: View {
                 }
                 TaskPicker(
                     tasks: taskListVM.tasksInHierarchyOrder(), currentId: taskListVM.currentTask?.id,
-                    selected: first.taskIds, works: RegularWork.active,
-                    onAddWork: {
-                        isNamingWork = true
-                        newName = first.title == nil ? first.appName : ""
-                    }
+                    selected: first.taskIds, works: RegularWork.active, query: $query
                 ) { pick($0, first: first) }
                 Divider()
                 if let name = newName {
@@ -176,14 +173,22 @@ struct SessionPopover: View {
                         Button(String(localized: "track.create"), action: create)
                             .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
+                    // どちらを作るのか、作る前に分かるようにする
+                    Text(isNamingWork ? String(localized: "regular.new.help") : String(localized: "track.newTask.help"))
+                        .font(.caption).foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 } else {
-                    HStack {
+                    HStack(spacing: 6) {
+                        Text(String(localized: "track.new")).foregroundColor(.secondary)
+                        Button(String(localized: "regular.new")) { beginNaming(work: true, first: first) }
+                            .help(String(localized: "regular.new.help"))
                         if first.taskIds.isEmpty {
-                            Button(String(localized: "track.newTask")) {
-                                isNamingWork = false
-                                newName = first.title ?? ""
-                            }
-                        } else {
+                            Button(String(localized: "track.newTask")) { beginNaming(work: false, first: first) }
+                                .help(String(localized: "track.newTask.help"))
+                        }
+                    }
+                    HStack {
+                        if !first.taskIds.isEmpty {
                             Button(String(localized: "track.clear")) {
                                 AppSessionActions.assign(sessions, to: [], planner: planner, taskListVM: taskListVM)
                             }
@@ -208,6 +213,13 @@ struct SessionPopover: View {
             .padding(12)
             .frame(width: 300)
         }
+    }
+
+    /// 探した言葉があればそれを、無ければアプリや窓の名前を、最初の候補にする
+    private func beginNaming(work: Bool, first: AppSession) {
+        let typed = query.trimmingCharacters(in: .whitespaces)
+        isNamingWork = work
+        newName = !typed.isEmpty ? typed : work ? (first.title == nil ? first.appName : "") : first.title ?? ""
     }
 
     private func create() {

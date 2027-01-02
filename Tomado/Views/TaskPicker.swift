@@ -6,10 +6,9 @@ struct TaskPicker: View {
     let currentId: String?
     let selected: [String]
     var works: [RegularWork] = []  // いつもの作業
-    var onAddWork: () -> Void = {}
+    @Binding var query: String  // 見つからなければ、そのまま新しい名前に使う
     let onPick: (String) -> Void
 
-    @State private var query = ""
     @FocusState private var isFocused: Bool
     @State private var hoveredId: String?
 
@@ -57,23 +56,16 @@ struct TaskPicker: View {
                         ForEach(suggestions) { row($0, section: "s", isIndented: false) }
                         Divider().padding(.vertical, 4)
                     }
-                    if !isSearching || !foundWorks.isEmpty {
-                        Text(String(localized: "regular.title"))
-                            .font(.system(size: 10, weight: .medium)).foregroundColor(.secondary)
-                            .padding(.leading, 20).padding(.bottom, 2)
-                            .accessibilityAddTraits(.isHeader)
+                    if !foundWorks.isEmpty {
+                        header(String(localized: "regular.title"))
                         ForEach(foundWorks) { work in
                             button(work.id, isSelected: selected.contains(work.id)) { onPick(work.id) } label: {
                                 Text(work.name).lineLimit(1)
                             }
                         }
-                        if !isSearching {
-                            button("add", isSelected: false, action: onAddWork) {
-                                Text(String(localized: "regular.new")).foregroundColor(.secondary)
-                            }
-                        }
                         Divider().padding(.vertical, 4)
                     }
+                    if !found.isEmpty { header(String(localized: "picker.tasks")) }
                     ForEach(found) { row($0, section: "a", isIndented: !isSearching) }
                     if found.isEmpty, foundWorks.isEmpty {
                         Text(String(localized: "picker.none")).foregroundColor(.secondary).padding(6)
@@ -85,6 +77,13 @@ struct TaskPicker: View {
         }
         .font(.system(size: 12))
         .onAppear { DispatchQueue.main.async { isFocused = true } }
+    }
+
+    private func header(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 10, weight: .medium)).foregroundColor(.secondary)
+            .padding(.leading, 20).padding(.bottom, 2)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func pick(_ task: TodoTask) {

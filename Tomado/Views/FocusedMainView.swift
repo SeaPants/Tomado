@@ -86,7 +86,6 @@ struct FocusedMainView: View {
     @State private var editingNotesTask: TodoTask?  // メモを編集中のタスク
     @State private var editingDueTask: TodoTask?  // 締切を選んでいるタスク
     @AppStorage("compactIdleTimer") private var compactIdleTimer = true  // 止まっている間はタイマーを小さくする
-    @State private var hoveredTaskId: String?  // 階層を外すボタンを出す行
     @State private var pendingCompleteTaskId: String?  // サブタスク確認待ちの親タスクID
     @State private var pendingCompleteSubtaskCount: Int = 0
     @State private var showCompleteWithSubtasksConfirm: Bool = false
@@ -1131,13 +1130,17 @@ struct FocusedMainView: View {
                             let isCurrent = task.id == currentTaskId
                             let ancestorIndex = ancestorIds.firstIndex(of: task.id)
 
+                            StableRow(key: rowKey(
+                                task, isCurrent: isCurrent, ancestorIndex: ancestorIndex, guide: guides[task.id],
+                                newSubtaskGuide: task.id == subtaskAnchorId ? guides[Self.newSubtaskGuideId] : nil)
+                            ) {
                             VStack(spacing: 0) {
                               VStack(spacing: 0) {
                                 // 挿入ライン（ドロップターゲット）
                                 insertLine(before: task)
 
                                 // タスク行
-                                taskRow(task, isCurrent: isCurrent, ancestorIndex: ancestorIndex)
+                                taskRow(task, isCurrent: isCurrent)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 6)
                                     .background(taskRowBackground(task, isCurrent: isCurrent))
@@ -1148,6 +1151,8 @@ struct FocusedMainView: View {
                                 // サブタスク追加の入力欄（対象サブツリーの末尾に出す）
                                 newSubtaskRow(after: task.id, anchorId: subtaskAnchorId, guide: guides[Self.newSubtaskGuideId])
                             }
+                            }
+                            .equatable()
                         }
 
                         // 末尾ドロップゾーン（下端に落とすとルート化して最後尾へ）
@@ -1193,6 +1198,10 @@ struct FocusedMainView: View {
                             let isCurrent = task.id == currentTaskId
                             let ancestorIndex = ancestorIds.firstIndex(of: task.id)
 
+                            StableRow(key: rowKey(
+                                task, isCurrent: isCurrent, ancestorIndex: ancestorIndex, guide: guides[task.id],
+                                newSubtaskGuide: task.id == subtaskAnchorId ? guides[Self.newSubtaskGuideId] : nil)
+                            ) {
                             VStack(spacing: 0) {
                               VStack(spacing: 0) {
                                 if !task.isCompleted {
@@ -1207,7 +1216,7 @@ struct FocusedMainView: View {
                                         .id("hierarchy-\(task.id)")
                                 } else {
                                     // 未完了タスク
-                                    taskRow(task, isCurrent: isCurrent, ancestorIndex: ancestorIndex)
+                                    taskRow(task, isCurrent: isCurrent)
                                         .padding(.horizontal, 12)
                                         .padding(.vertical, 6)
                                         .background(taskRowBackground(task, isCurrent: isCurrent))
@@ -1219,6 +1228,8 @@ struct FocusedMainView: View {
                                 // サブタスク追加の入力欄（対象サブツリーの末尾に出す）
                                 newSubtaskRow(after: task.id, anchorId: subtaskAnchorId, guide: guides[Self.newSubtaskGuideId])
                             }
+                            }
+                            .equatable()
                         }
 
                         // 末尾ドロップゾーン（下端に落とすとルート化して最後尾へ）
@@ -1233,6 +1244,34 @@ struct FocusedMainView: View {
                 Color.clear
             }
         }
+    }
+
+    /// 行の見た目を決めるもの全部
+    private struct RowKey: Equatable {
+        let task: TodoTask
+        let isCurrent: Bool
+        let ancestorIndex: Int?
+        let guide: [Bool]?
+        let newSubtaskGuide: [Bool]?
+        let edit: InlineEdit?
+        let editText: String?
+        let isCompleting: Bool
+        let isDropTarget: Bool
+        let isInsertTarget: Bool
+        let phase: PomodoroTimer.Phase
+        let day: Int  // 締切までの日数は、日付が変わると変わる
+    }
+
+    private func rowKey(
+        _ task: TodoTask, isCurrent: Bool, ancestorIndex: Int?, guide: [Bool]?, newSubtaskGuide: [Bool]?
+    ) -> RowKey {
+        let isEditing = isRenaming(task.id) || newSubtaskGuide != nil
+        return RowKey(
+            task: task, isCurrent: isCurrent, ancestorIndex: ancestorIndex, guide: guide, newSubtaskGuide: newSubtaskGuide,
+            edit: isEditing ? inlineEdit : nil, editText: isEditing ? inlineText : nil,
+            isCompleting: completingTaskIds.contains(task.id), isDropTarget: dropTargetId == task.id,
+            isInsertTarget: insertBeforeId == task.id, phase: timer.currentPhase,
+            day: Calendar.current.component(.day, from: Date()))
     }
 
     /// 階層ビュー用の完了タスク行（インデント維持、打ち消し線）
@@ -1370,17 +1409,17 @@ struct FocusedMainView: View {
         titleInset(level: level) - titleInset(level: 0)
     }
 
-    private func taskRow(_ task: TodoTask, isCurrent: Bool = false, ancestorIndex: Int? = nil) -> some View {
+    private func taskRow(_ task: TodoTask, isCurrent: Bool = false) -> some View {
         Group {
             if isRenaming(task.id) {
                 inlineEditRow(indentLevel: task.indentLevel)
             } else {
-                taskRowContent(task, isCurrent: isCurrent, ancestorIndex: ancestorIndex)
+                taskRowContent(task, isCurrent: isCurrent)
             }
         }
     }
 
-    private func taskRowContent(_ task: TodoTask, isCurrent: Bool, ancestorIndex: Int?) -> some View {
+    private func taskRowContent(_ task: TodoTask, isCurrent: Bool) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 6) {
                 // プレイマーク（現在のタスク）
@@ -1416,22 +1455,6 @@ struct FocusedMainView: View {
                 effortText(task)
                 if let due = task.due { DueLabel(due: due) }
 
-                // サブタスク解除ボタン
-                if !task.isRoot {
-                    Button(action: {
-                        taskListVM.makeRootTask(taskId: task.id)
-                        keepSorted()
-                    }) {
-                        Image(systemName: "decrease.indent")
-                            .font(.system(size: 10))
-                            .foregroundColor(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .opacity(hoveredTaskId == task.id ? 1 : 0)
-                    .help(String(localized: "button.makeIndependent"))
-                    .accessibilityLabel(String(localized: "button.makeIndependent"))
-                }
-
                 // ルートタスク：優先度セレクタ（右端）
                 if task.isRoot {
                     prioritySelector(for: task)
@@ -1450,13 +1473,6 @@ struct FocusedMainView: View {
             }
         }
         .contentShape(Rectangle())
-        .onHover { inside in
-            if inside {
-                hoveredTaskId = task.id
-            } else if hoveredTaskId == task.id {
-                hoveredTaskId = nil
-            }
-        }
         .accessibilityAddTraits(isCurrent ? [.isButton, .isSelected] : .isButton)
         .onTapGesture {
             // タップでそのタスクを選択（再生開始）

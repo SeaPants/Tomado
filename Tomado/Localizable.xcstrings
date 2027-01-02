@@ -3241,13 +3241,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The log is kept as is. Put an entry into a task, and the same work goes there until the task is done."
+            "value" : "Put work you can finish into a task, and work that never ends, such as email, into Regular Work. The same work then goes there by itself. Entries you leave alone stay in the log."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このままでも記録は残ります。タスクに入れると作業時間に加わり、同じ作業は、そのタスクが終わるまで自動で入ります。"
+            "value" : "終わりのあるものはタスクに、メールのようにずっと続くものは「いつもの作業」に入れます。同じ作業は、次から自動でそこに入ります。入れなくても記録は残ります。"
           }
         }
       }
@@ -3305,13 +3305,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New Task…"
+            "value" : "Task…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "新しいタスクにする…"
+            "value" : "タスク…"
           }
         }
       }
@@ -3833,13 +3833,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Search tasks"
+            "value" : "Search, or type a new name"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "タスクを検索"
+            "value" : "検索、または新しい名前"
           }
         }
       }
@@ -5209,13 +5209,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "New Regular Work…"
+            "value" : "Regular Work…"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "いつもの作業を追加…"
+            "value" : "いつもの作業…"
           }
         }
       }
@@ -5312,6 +5312,70 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Claude Code 用のターミナルコマンド"
+          }
+        }
+      }
+    },
+    "track.new" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "New:"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しく作る:"
+          }
+        }
+      }
+    },
+    "regular.new.help" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For work that never ends, such as email. It is not added to your task list."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "メールのように、終わりのない作業のためのものです。タスクの一覧には追加しません。"
+          }
+        }
+      }
+    },
+    "track.newTask.help" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "For work you can finish. It is added to your task list."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "終わりのある作業のためのものです。タスクの一覧に追加します。"
+          }
+        }
+      }
+    },
+    "picker.tasks" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tasks"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "タスク"
           }
         }
       }
